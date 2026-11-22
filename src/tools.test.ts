@@ -118,6 +118,32 @@ describe('vivid-mcp tools', () => {
     expect(out[0].supports).toEqual(['startFrame', 'reference']);
   });
 
+  it('vivid_list_models explains the inputs and billing of the lip-sync models', async () => {
+    routes.set('GET /api/ai/models', () => ({ body: { success: true, data: [
+      { slug: 'lipsync-2', display_name: 'Lipsync 2', provider: 'wavespeed', type: 'video', credits_per_use: 0, credits_per_second: 5, tier_access: '["starter"]', description: null,
+        capabilities: { durations: [], supportsAudioUpload: true, supportsLipsyncVideo: true, videoReferenceRequired: true, sourceVideoMaxSeconds: 120 } },
+      { slug: 'omnihuman-2', display_name: 'OmniHuman 2.0', provider: 'wavespeed', type: 'video', credits_per_use: 0, credits_per_second: 7, tier_access: '["starter"]', description: null,
+        capabilities: { durations: [], durationFromAudio: true, supportsStartFrame: true, supportsAudioUpload: true, supportsTalkingHead: true, audioMinSeconds: 4, audioMaxSeconds: 300, audioFormats: ['mp3', 'wav'], promptMaxChars: 300, pricing: { '720p': 7 } } },
+    ] } }));
+    const client = await connect();
+    const out = JSON.parse(textOf(await client.callTool({ name: 'vivid_list_models', arguments: { type: 'video' } })));
+    expect(out[0].supports).toEqual(['audioUpload', 'lipsyncVideo']);
+    expect(out[0].lipsyncVideo).toMatchObject({ sourceVideoMaxSeconds: 120 });
+    expect(out[0].lipsyncVideo.inputs).toContain('referenceVideoUrls');
+    expect(out[1].talkingHead).toMatchObject({ audioMinSeconds: 4, audioMaxSeconds: 300, audioFormats: ['mp3', 'wav'], promptMaxChars: 300 });
+  });
+
+  it('vivid_generate_video sends a lip-sync without duration, video as videoReferences', async () => {
+    routes.set('POST /api/ai/generate-video', () => ({ status: 202, body: { success: true, data: { jobId: 'ls1', creditsRemaining: 90 } } }));
+    const client = await connect();
+    const r = await client.callTool({ name: 'vivid_generate_video', arguments: {
+      prompt: 'lip-sync', model: 'lipsync-2', referenceVideoUrls: ['https://api.test/api/assets/' + 'd'.repeat(32) + '/download'], audioFileUrls: ['https://api.test/api/temp/v.mp3'],
+    } });
+    expect(r.isError).toBeFalsy();
+    expect(calls[0].body).toMatchObject({ model: 'lipsync-2', videoReferences: [{ url: 'https://api.test/api/assets/' + 'd'.repeat(32) + '/download' }], audioFileUrls: ['https://api.test/api/temp/v.mp3'] });
+    expect(calls[0].body.duration).toBeUndefined();
+  });
+
   it('vivid_list_models without type returns both catalogs', async () => {
     routes.set('GET /api/ai/models', (_i, url) => {
       const type = url.searchParams.get('type');

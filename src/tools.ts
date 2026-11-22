@@ -269,6 +269,24 @@ function summariseModel(m: AiModel) {
       .filter(([k, v]) => k.startsWith('supports') && v === true)
       .map(([k]) => k.replace(/^supports/, '').replace(/^[A-Z]/, (c) => c.toLowerCase()));
     if (caps.maxReferenceImages) summary.maxReferenceImages = caps.maxReferenceImages;
+    // Audio-driven models: the clip length comes from the audio (talking heads)
+    // or from the source video (lip-sync on a video) — `duration` is ignored.
+    if (caps.supportsTalkingHead && caps.durationFromAudio) {
+      summary.talkingHead = Object.fromEntries(Object.entries({
+        inputs: 'startFrameUrl (portrait) + audioFileUrls[0] (voice)',
+        billedOn: 'seconds of audio (duration is ignored)',
+        audioMinSeconds: caps.audioMinSeconds, audioMaxSeconds: caps.audioMaxSeconds,
+        audioFormats: caps.audioFormats, promptMaxChars: caps.promptMaxChars,
+      }).filter(([, v]) => v != null));
+    }
+    if (caps.supportsLipsyncVideo) {
+      summary.lipsyncVideo = Object.fromEntries(Object.entries({
+        inputs: 'referenceVideoUrls[0] (the video to fix) + audioFileUrls[0] (the voice); no prompt, no frames',
+        billedOn: 'seconds of the source video, rounded up (duration is ignored)',
+        sourceVideoMaxSeconds: caps.sourceVideoMaxSeconds,
+        output: 'the same video, mouth re-synced to the audio; cut to the shorter of video and audio',
+      }).filter(([, v]) => v != null));
+    }
     // Seedance 2.5: draft:true previews at 480p, vivid_finalize_video_draft renders the same shot natively.
     const draft = caps.draft as { resolution?: string; finalResolution?: string; finalCreditsPerSecond?: number; validDays?: number } | undefined;
     if (draft) {
@@ -530,11 +548,11 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
 
   server.registerTool('vivid_generate_video', {
     title: 'Generate video',
-    description: 'Start a video generation on VIVID. Pick a model with vivid_list_models (type=video) and respect its durations / resolutions / aspect ratios. Reference images, start/end frames and audio must be public URLs' + L(' (use vivid_upload_file for local files)', '') + '.' + (openai ? ' Images showing a recognisable person are refused (feature people as saved testimonials in an image first, then animate that image); reference videos must be videos from the VIVID gallery.' : '') + ' Credits are pre-charged (credits/second × duration). Videos take 1-5 minutes: by default this returns the jobId immediately — poll with vivid_job_status. Note: a model\'s start/end frame and reference images can be mutually exclusive (e.g. Seedance 2.5): the backend resolves it and returns a warning. Reference videos (referenceVideoUrls) work on models whose vivid_list_models entry has `referenceVideos`: Seedance 2.0/2.5 bill the uploaded seconds too, Gemini Omni takes one source clip.',
+    description: 'Start a video generation on VIVID. Pick a model with vivid_list_models (type=video) and respect its durations / resolutions / aspect ratios. Reference images, start/end frames and audio must be public URLs' + L(' (use vivid_upload_file for local files)', '') + '.' + (openai ? ' Images showing a recognisable person are refused (feature people as saved testimonials in an image first, then animate that image); reference videos must be videos from the VIVID gallery.' : '') + ' Credits are pre-charged (credits/second × duration). Videos take 1-5 minutes: by default this returns the jobId immediately — poll with vivid_job_status. Note: a model\'s start/end frame and reference images can be mutually exclusive (e.g. Seedance 2.5): the backend resolves it and returns a warning. Reference videos (referenceVideoUrls) work on models whose vivid_list_models entry has `referenceVideos`: Seedance 2.0/2.5 bill the uploaded seconds too, Gemini Omni takes one source clip. LIP-SYNC — pick by what you start from: to fix the mouth of an EXISTING video (dubbing, a new line, a MiniMax H3 shot whose lips are off) use "lipsync-2" with referenceVideoUrls=[the video] + audioFileUrls=[the voice]: it keeps the video identical and only re-syncs the mouth, never regenerate the shot for this. For a talking or singing video from an IMAGE of a person use "omnihuman-2" (high quality, gestures and camera moves) with startFrameUrl + audioFileUrls (MP3/WAV, 4–300 s). Both bill per second of audio / source video and ignore duration; without an audio track, make the voice first with vivid_generate_voice.',
     inputSchema: {
       prompt: z.string().min(3).describe('Shot description. Describe subject, action, camera, lighting; keep camera and subject movement in separate sentences.'),
       model: z.string().describe('Video model slug, e.g. "seedance-2.5", "kling-o3", "minimax-h3".'),
-      duration: z.number().int().min(1).max(60).describe('Seconds — must be one of the model\'s supported durations.'),
+      duration: z.number().int().min(1).max(60).optional().describe('Seconds — must be one of the model\'s supported durations. Required for normal models; ignored by audio-driven ones (omnihuman-2, lipsync-2, infinitalk, pruna-avatar), whose length comes from the audio or the source video.'),
       aspectRatio: z.string().default('16:9'),
       resolution: z.string().optional().describe('e.g. "480p" | "720p" | "1080p" when the model supports it. Defaults to the model default (usually 720p).'),
       generateAudio: z.boolean().optional().describe('Native audio (dialogue / SFX) when the model supports it.'),
