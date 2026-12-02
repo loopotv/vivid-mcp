@@ -18,6 +18,7 @@ MCP server for [VIVID](https://vividai.tv) — the AI content studio for e-comme
 | `vivid_download_asset` | Save an asset to a local folder |
 | `vivid_share_asset` | Publish an asset and get a share link, toggle favorite |
 | `vivid_upload_file` | Upload a local file or URL to use as reference / start frame / audio |
+| `vivid_upload_link` | Upload link for files the server cannot read (hosted connector): `curl -T` from a shell, or a drop page for the user; then the file URLs |
 | `vivid_list_references` | Saved products (from product analysis) and testimonials / characters with names and ids — use the names in `vivid_generate_image` `products` / `testimonials`, like #Product / @Testimonial in the app |
 | `vivid_analyze_product` · `vivid_create_testimonial` | Save a product from a photo (free, plan quota) or create a reusable testimonial from three photos or attributes (50 credits) — both then usable by name |
 | `vivid_list_voices` | TTS providers and preset voices with credit cost |
@@ -69,7 +70,7 @@ claude mcp add --transport http vivid https://mcp.vividai.tv/mcp --header "Autho
 { "mcpServers": { "vivid": { "url": "https://mcp.vividai.tv/mcp", "headers": { "Authorization": "Bearer vk_xxx" } } } }
 ```
 
-`GET https://mcp.vividai.tv/` answers with the version and the endpoint. Files must be public URLs (`vivid_upload_file` accepts a URL); `outputDir` / `outputPath` are ignored.
+`GET https://mcp.vividai.tv/` answers with the version and the endpoint. Files must be public URLs (`vivid_upload_file` accepts a URL); files on the user's computer or in the agent's sandbox go through `vivid_upload_link`; `outputDir` / `outputPath` are ignored.
 
 ### Connectors: ChatGPT, Claude.ai (OAuth)
 

@@ -167,7 +167,7 @@ export class VividClient {
       filename = basenameOf(new URL(source).pathname) || 'upload';
     } else {
       if (!this.readLocal) {
-        throw new VividApiError(`Local file paths are not available on this server (${source}): pass a public http(s) URL instead.`, 400, 'local_path_unsupported');
+        throw new VividApiError(`Local file paths are not available on this server (${source}). Call vivid_upload_link: it returns an upload URL you can PUT the file to from a shell (curl -T) and a page where the user can drop the file, then the VIVID URLs to use. Do not publish the user's file on Drive, Dropbox or any other public host to get a URL.`, 400, 'local_path_unsupported');
       }
       bytes = await this.readLocal(source);
       contentType = guessContentType(source);

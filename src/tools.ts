@@ -793,17 +793,54 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
     title: 'Upload file for generation',
     description: openai
       ? 'Copy a product or scene image (JPEG, PNG or WebP URL) to VIVID\'s temporary storage and get a URL to use as startFrameUrl, referenceImageUrls, objectImageUrls or contextImageUrls. Images showing a recognisable person are refused. Temporary files expire after 7 days; generated results are stored permanently in the gallery.'
-      : L('Upload a local file (absolute path) or a remote URL', 'Copy a remote URL') + ' — image, video or audio — to VIVID\'s temporary storage and get a public URL to use as startFrameUrl, referenceImageUrls, objectImageUrls or audioFileUrls. Temporary files expire after 7 days; generated results are stored permanently in the gallery.',
+      : L('Upload a local file (absolute path) or a remote URL', 'Copy a remote URL') + ' — image, video or audio — to VIVID\'s temporary storage and get a public URL to use as startFrameUrl, referenceImageUrls, objectImageUrls or audioFileUrls. Temporary files expire after 7 days; generated results are stored permanently in the gallery.' + L('', ' Files on the user\'s computer or in your own sandbox: use vivid_upload_link instead.'),
     inputSchema: {
       source: z.string().describe(L('Absolute local file path or http(s) URL.', 'http(s) URL of the file.')),
     },
     // adds a temporary file (expires after 7 days)
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   }, g(async ({ source }) => {
-    if (openai) return json({ url: (await client.tempUpload(source, { personCheck: true })).url });
-    const data = await client.tempUpload(source);
-    return json(data);
+    const { url } = await client.tempUpload(source, openai ? { personCheck: true } : {});
+    // Only the URL: agents rebuilt URLs from the returned R2 key and dropped
+    // the doubled "temp/tmp" as a typo → 404 and a failed job (02/12/2026).
+    return json({ url, note: 'Pass this url exactly as written (the /api/temp/tmp/ path is correct).' });
   }));
+
+  // Upload links (API routes/upload-links.ts): the hosted connector cannot
+  // read the user's disk, and an agent that needs a public URL for a local
+  // file must not go publish it on Drive (02/12/2026). Not on the ChatGPT
+  // profile: those uploads go through the person check of vivid_upload_file.
+  if (!openai) {
+    type UploadLink = {
+      linkId: string; uploadUrl: string; pageUrl: string; expiresAt: string; maxFiles: number; remaining: number;
+      files: Array<{ name: string; url: string; contentType: string; size: number; uploadedAt: string }>;
+    };
+    server.registerTool('vivid_upload_link', {
+      title: 'Upload link for files on the user\'s computer',
+      description: 'Get files that are on the user\'s computer or in your own sandbox into VIVID when you cannot pass a path' + L(' (on this local server vivid_upload_file takes absolute paths directly; use this only for files on another machine)', '') + '. Without linkId: creates a private upload link (valid 2 hours, up to maxFiles files) and returns `uploadUrl` + `pageUrl`. Then EITHER upload from a shell — `curl -sS -T "<file>" "<uploadUrl>?name=<file name>"`, one call per file, each returns the VIVID url — OR, without a shell, give the user `pageUrl` to open and drop the files. With linkId: lists the files received so far with their `url`s, to pass (exactly as written) as startFrameUrl, referenceImageUrls, objectImageUrls, modelImageUrls, audioFileUrls… Files stay 7 days in VIVID\'s temporary storage, private to this account. Never publish the user\'s files on Drive, Dropbox or other public hosts to get a URL. No credits.',
+      inputSchema: {
+        linkId: z.string().regex(/^[a-f0-9]{32}$/).optional().describe('An upload link from a previous call: returns the files received so far.'),
+        maxFiles: z.number().int().min(1).max(20).default(10).describe('How many files the new link accepts.'),
+      },
+      // creates a short-lived link; listing is read-only
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    }, g(async ({ linkId, maxFiles }) => {
+      if (linkId) {
+        const { data } = await client.get<UploadLink>(`/api/ai/upload-link/${linkId}`);
+        return json({
+          linkId: data.linkId, expiresAt: data.expiresAt, remaining: data.remaining,
+          files: data.files.map((f) => ({ name: f.name, url: f.url, contentType: f.contentType, size: f.size })),
+          ...(data.files.length ? {} : { hint: `Nothing received yet. Upload with curl -T to ${data.uploadUrl}?name=<file name>, or ask the user to open ${data.pageUrl} and drop the files, then call again.` }),
+        });
+      }
+      const { data } = await client.post<UploadLink>('/api/ai/upload-link', { maxFiles });
+      return json({
+        linkId: data.linkId, uploadUrl: data.uploadUrl, pageUrl: data.pageUrl, expiresAt: data.expiresAt, maxFiles: data.maxFiles,
+        shell: `curl -sS -T "<file>" "${data.uploadUrl}?name=<file name>"`,
+        next: 'Each curl answers {"success":true,"data":{"url":…}}: use that url as is. If you have no shell (or it has no network), show the user pageUrl to open in their browser, then call vivid_upload_link with this linkId to get the urls.',
+      });
+    }));
+  }
 
   // ── Saved references (products / testimonials) ───────────────────────────
 

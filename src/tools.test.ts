@@ -64,7 +64,7 @@ describe('vivid-mcp tools', () => {
     expect(tools.map((t) => t.name).sort()).toEqual([
       'vivid_analyze_audio', 'vivid_analyze_product', 'vivid_buy_credits', 'vivid_chat', 'vivid_compare_product', 'vivid_create_editor_project', 'vivid_create_product_sheet', 'vivid_create_testimonial', 'vivid_download_asset', 'vivid_edit_timeline', 'vivid_finalize_video_draft', 'vivid_generate_image', 'vivid_generate_music', 'vivid_generate_video', 'vivid_generate_voice', 'vivid_get_asset', 'vivid_get_editor_project', 'vivid_job_status',
       'vivid_list_assets', 'vivid_list_editor_projects', 'vivid_list_jobs', 'vivid_list_models', 'vivid_list_music_providers', 'vivid_list_projects', 'vivid_list_references', 'vivid_list_voices',
-      'vivid_music_status', 'vivid_product_sheet', 'vivid_record_ui', 'vivid_render_project', 'vivid_render_status', 'vivid_retouch', 'vivid_search_sounds', 'vivid_share_asset', 'vivid_transcribe', 'vivid_upload_file', 'vivid_upscale_image', 'vivid_upscale_video', 'vivid_usage', 'vivid_whoami',
+      'vivid_music_status', 'vivid_product_sheet', 'vivid_record_ui', 'vivid_render_project', 'vivid_render_status', 'vivid_retouch', 'vivid_search_sounds', 'vivid_share_asset', 'vivid_transcribe', 'vivid_upload_file', 'vivid_upload_link', 'vivid_upscale_image', 'vivid_upscale_video', 'vivid_usage', 'vivid_whoami',
     ]);
   });
 
@@ -877,6 +877,36 @@ describe('analysisSecondsFor', () => {
       expect(textOf(r)).toMatch(/that site answered HTTP 403/);
       expect(textOf(r)).not.toMatch(/VIVID API error/);
       expect(calls.find((c) => c.path === '/blocked.jpg')!.headers['User-Agent']).toMatch(/VIVID/);
+    });
+
+    it('a local path on the hosted connector points to vivid_upload_link, never to public hosting', async () => {
+      const client = await connectRemote();
+      const r = await client.callTool({ name: 'vivid_upload_file', arguments: { source: '/Users/x/Rosse/6665.jpg' } });
+      expect(r.isError).toBe(true);
+      expect(textOf(r)).toMatch(/vivid_upload_link/);
+      expect(textOf(r)).toMatch(/Do not publish/);
+    });
+
+    it('vivid_upload_link creates a link, then lists the received urls', async () => {
+      const link = { linkId: 'a'.repeat(32), uploadUrl: 'https://api.test/api/public/upload/' + 'a'.repeat(32), pageUrl: 'https://api.test/api/public/upload/' + 'a'.repeat(32), expiresAt: '2026-12-02T20:00:00Z', maxFiles: 6, remaining: 6, files: [] };
+      routes.set('POST /api/ai/upload-link', () => ({ body: { success: true, data: link } }));
+      routes.set(`GET /api/ai/upload-link/${link.linkId}`, () => ({ body: { success: true, data: { ...link, remaining: 5, files: [{ name: '6665.jpg', url: 'https://api.test/api/temp/tmp/1_x.jpg', contentType: 'image/jpeg', size: 9, uploadedAt: 'x' }] } } }));
+      const client = await connectRemote();
+      const created = JSON.parse(textOf(await client.callTool({ name: 'vivid_upload_link', arguments: { maxFiles: 6 } })));
+      expect(calls.find((c) => c.path === '/api/ai/upload-link')!.body).toEqual({ maxFiles: 6 });
+      expect(created.shell).toBe(`curl -sS -T "<file>" "${link.uploadUrl}?name=<file name>"`);
+      expect(created.pageUrl).toBe(link.pageUrl);
+      const listed = JSON.parse(textOf(await client.callTool({ name: 'vivid_upload_link', arguments: { linkId: link.linkId } })));
+      expect(listed.files).toEqual([{ name: '6665.jpg', url: 'https://api.test/api/temp/tmp/1_x.jpg', contentType: 'image/jpeg', size: 9 }]);
+    });
+
+    it('vivid_upload_file returns only the url, never the storage key', async () => {
+      routes.set('GET /ok.jpg', () => ({ body: 'img', raw: true }));
+      routes.set('POST /api/ai/temp-upload', () => ({ body: { success: true, data: { url: 'https://api.test/api/temp/tmp/1_x.jpg', key: 'tmp/1_x.jpg' } } }));
+      const client = await connectRemote();
+      const out = JSON.parse(textOf(await client.callTool({ name: 'vivid_upload_file', arguments: { source: 'https://cdn.test/ok.jpg' } })));
+      expect(out.url).toBe('https://api.test/api/temp/tmp/1_x.jpg');
+      expect(out.key).toBeUndefined();
     });
 
     it('vivid_list_assets returns absolute thumb URLs', async () => {

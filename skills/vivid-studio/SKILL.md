@@ -66,7 +66,7 @@ A full campaign usually chains them: images → video clips → voice + music �
 
 ## 4. Files in and out
 
-- **In:** generation tools take public URLs. Turn a local file or a third-party URL into one with `vivid_upload_file` (temporary, 7 days). Tools whose argument says "asset id, URL or local path" accept all three directly.
+- **In:** generation tools take public URLs. Turn a local file or a third-party URL into one with `vivid_upload_file` (temporary, 7 days). On the hosted connector (claude.ai, no local paths) use `vivid_upload_link`: `curl -T` each file to its `uploadUrl`, or give the user its `pageUrl` to drop them. Never publish the user's files on Drive/Dropbox to get a URL, and pass VIVID URLs exactly as returned (`/api/temp/tmp/…` is correct). Tools whose argument says "asset id, URL or local path" accept all three directly.
 - **Out:** results land in the user's VIVID gallery with an asset id and a download URL. `vivid_download_asset` saves a file locally (Option B, or a local MCP server). `vivid_share_asset {public:true}` returns a public link; relay the `disclosure.notice` it returns.
 - **Find past work:** `vivid_list_assets`, `vivid_list_jobs`, `vivid_list_editor_projects` (newest first), `vivid_list_references`.
 - Model descriptions in the listings are short summaries: choose models on `supports`, `durations`, `resolutions` and prices, not on the description.
