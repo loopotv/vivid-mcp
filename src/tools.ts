@@ -1262,6 +1262,82 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
     return json({ ...data, downloadUrl: await dl(data.downloadUrl ?? data.assetId), path });
   }));
 
+  // ── Apply logo (deterministic engraving on cylindrical products) ─────────
+
+  const box01 = z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), w: z.number().min(0).max(1), h: z.number().min(0).max(1) });
+  server.registerTool('vivid_apply_logo', {
+    title: 'Apply a logo on a product (engraving / print)',
+    description: 'Put the real logo on a product in an image WITHOUT redrawing the letters: the logo shape is warped onto the product (cylinder model: bottles, thermos, cans, cups) and rendered as engraved steel (default; colour taken from the metal already in the scene), the logo\'s own colours, or a flat ink. A wrong or garbled mark in that area is removed first (`remove: auto`). Deterministic and free. Say WHERE with `region` {x,y,w,h} (fractions of the frame, the best result) or `target` (plain text, located by vision, ~20–40 s; default: the printed text on the product). Defaults fit a front view: CHECK the result and adjust `curvature` (0 flat – 80 strong wrap), `turn` (product rotated left/right), `arc`, `angle`, `size`, or a tighter `region`. Optional `refine` re-renders ONLY the material inside the exact letter shape with an AI model so it matches the scene\'s light and reflections (nano-banana 6 credits, flux-3.1 12, seedream 4); a check rejects a pass that changed the shape and keeps the free result (refine.accepted=false, still charged). Returns the new asset id + download URL; the original is untouched.',
+    inputSchema: {
+      source: z.string().min(1).describe(L('Asset id (32 hex), VIVID temp URL, other URL or local file path of the image.', 'Asset id (32 hex), VIVID temp URL or other URL of the image.')),
+      logo: z.string().optional().describe(L('Logo to apply: local path, URL or asset id of a PNG/JPEG/WebP (transparent PNG best; no SVG). Omit for the VIVID wordmark.', 'Logo to apply: URL or asset id of a PNG/JPEG/WebP (transparent PNG best; no SVG). Omit for the VIVID wordmark.')),
+      target: z.string().max(300).optional().describe('Where the logo goes, plain text, e.g. "the printed text on the thermos". Ignored when region is given.'),
+      region: box01.optional().describe('Box where the logo goes, fractions of width/height (top-left origin). Skips the locate step.'),
+      material: z.enum(['steel', 'logo', 'ink']).default('steel').describe('steel = laser engraving in the scene\'s metal; logo = the logo\'s own colours; ink = flat print in `ink` colour.'),
+      ink: z.string().regex(/^#?[0-9a-f]{6}$/i).optional().describe('Hex colour for material "ink".'),
+      metal: z.string().regex(/^#?[0-9a-f]{6}$/i).optional().describe('Force the steel colour (hex) instead of reading it from the scene.'),
+      remove: z.enum(['auto', 'box', 'none']).default('auto').describe('auto = erase the old mark in the area first; box = erase everything in the box; none = draw over it.'),
+      curvature: z.number().min(0).max(80).optional().describe('Wrap around the cylinder, 0 (flat) – 80.'),
+      turn: z.number().min(-60).max(60).optional().describe('Product turned left/right, degrees.'),
+      arc: z.number().min(-0.4).max(0.4).optional().describe('Vertical bow of the text line (camera above/below).'),
+      angle: z.number().min(-30).max(30).optional().describe('Tilt, degrees.'),
+      size: z.number().min(0.4).max(1.2).optional().describe('Logo width relative to the box/body, default ~0.9.'),
+      refine: z.enum(['nano-banana', 'flux-3.1', 'seedream']).optional().describe('Optional paid AI material pass inside the exact letter shape.'),
+      filename: z.string().optional().describe('Name of the new asset in the gallery.'),
+      ...localOnly({ outputDir: z.string().optional().describe('Also download the result into this local directory.') }),
+      ...remoteOnly({ jobId: z.string().optional().describe('Resume waiting on a call that returned status "processing" (no new charge).') }),
+    },
+    // spends credits only with refine, adds a new asset (the original is untouched)
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  }, g(async (a) => {
+    // Hosted connector: locate + AI pass can outlast its ~1 min cut, so the
+    // call goes to the queue and is polled ~40 s; the local server stays sync.
+    const startedAt = Date.now();
+    type ApplyJob = { status: string; output?: string | Record<string, unknown> | null };
+    const finishAsync = async (jobId: string) => {
+      const r = await pollUntilDone(async () => {
+        const { data } = await client.get<ApplyJob>(`/api/jobs/${jobId}`);
+        return { jobId, status: data.status as JobStatus['status'], output: data.output } as JobStatus & { output?: ApplyJob['output'] };
+      }, remaining(startedAt, 40), 3000) as JobStatus & { output?: ApplyJob['output'] };
+      const out = (typeof r.output === 'string' ? (() => { try { return JSON.parse(r.output as string); } catch { return {}; } })() : r.output ?? {}) as Record<string, unknown>;
+      if (r.status === 'failed') throw new VividApiError(String(out.error ?? 'apply-logo failed'), typeof out.status === 'number' ? out.status : 500);
+      if (r.status === 'completed') {
+        const { kind: _k, timings: _t, ...rest } = out;
+        return json({ jobId, status: 'completed', ...rest, downloadUrl: await dl(rest.assetId as string | undefined) });
+      }
+      return json({
+        jobId, status: r.status,
+        hint: `Still applying the logo${a.refine ? ' (already paid)' : ''}: call vivid_apply_logo again with the same source and jobId "${jobId}" to keep waiting — do NOT start it again.`,
+      });
+    };
+    if (!io && a.jobId) return finishAsync(a.jobId);
+    if (a.material === 'ink' && !a.ink) throw new VividApiError('material "ink" needs an ink colour (hex)', 400);
+    const src = await imageRef(a.source);
+    const body: Record<string, unknown> = {
+      sourceAssetId: src.assetId, sourceUrl: src.url, target: a.region ? undefined : a.target, region: a.region,
+      material: a.material, ink: a.ink, metal: a.metal, remove: a.remove,
+      curvature: a.curvature, turn: a.turn, arc: a.arc, angle: a.angle, size: a.size, refine: a.refine, filename: a.filename,
+    };
+    if (a.logo) {
+      const l = await imageRef(a.logo);
+      body.logoUrl = l.url ?? `${client.apiUrl}/api/assets/${l.assetId}/download`;
+    }
+    if (!io) {
+      const { data: started } = await client.post<{ jobId: string }>('/api/ai/apply-logo', { ...body, async: true });
+      return finishAsync(started.jobId);
+    }
+    const { data } = await client.post<Record<string, unknown> & { assetId: string }>('/api/ai/apply-logo', body);
+    const { timings: _t, ...rest } = data;
+    let path: string | undefined;
+    if (a.outputDir && io) {
+      const { bytes } = await client.download(`/api/assets/${data.assetId}/download`);
+      await io.mkdir(a.outputDir);
+      path = io.join(a.outputDir, `${(a.filename ?? 'logo').replace(/\.[a-z0-9]+$/i, '')}_${data.assetId.slice(0, 8)}.png`);
+      await io.writeFile(path, bytes);
+    }
+    return json({ ...rest, downloadUrl: await dl(data.assetId), path });
+  }));
+
   // ── Upscale ──────────────────────────────────────────────────────────────
 
   server.registerTool('vivid_upscale_image', {

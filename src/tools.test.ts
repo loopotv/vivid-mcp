@@ -62,7 +62,7 @@ describe('vivid-mcp tools', () => {
     const client = await connect();
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
-      'vivid_analyze_audio', 'vivid_analyze_product', 'vivid_buy_credits', 'vivid_chat', 'vivid_compare_product', 'vivid_create_editor_project', 'vivid_create_product_sheet', 'vivid_create_testimonial', 'vivid_download_asset', 'vivid_edit_timeline', 'vivid_finalize_video_draft', 'vivid_generate_image', 'vivid_generate_music', 'vivid_generate_video', 'vivid_generate_voice', 'vivid_get_asset', 'vivid_get_editor_project', 'vivid_job_status',
+      'vivid_analyze_audio', 'vivid_analyze_product', 'vivid_apply_logo', 'vivid_buy_credits', 'vivid_chat', 'vivid_compare_product', 'vivid_create_editor_project', 'vivid_create_product_sheet', 'vivid_create_testimonial', 'vivid_download_asset', 'vivid_edit_timeline', 'vivid_finalize_video_draft', 'vivid_generate_image', 'vivid_generate_music', 'vivid_generate_video', 'vivid_generate_voice', 'vivid_get_asset', 'vivid_get_editor_project', 'vivid_job_status',
       'vivid_list_assets', 'vivid_list_editor_projects', 'vivid_list_jobs', 'vivid_list_models', 'vivid_list_music_providers', 'vivid_list_projects', 'vivid_list_references', 'vivid_list_voices',
       'vivid_music_status', 'vivid_product_sheet', 'vivid_record_ui', 'vivid_render_project', 'vivid_render_status', 'vivid_retouch', 'vivid_search_sounds', 'vivid_share_asset', 'vivid_transcribe', 'vivid_upload_file', 'vivid_upload_link', 'vivid_upscale_image', 'vivid_upscale_video', 'vivid_usage', 'vivid_whoami',
     ]);
@@ -461,6 +461,27 @@ describe('vivid-mcp tools', () => {
     const r = await client.callTool({ name: 'vivid_retouch', arguments: { source: id, target: 'the table', prompt: 'place it', product: prod, model: 'grok' } });
     expect(r.isError).toBe(true);
     expect(textOf(r)).toContain('does not take a product');
+  });
+
+  it('vivid_apply_logo posts the box + logo and returns the new asset without timings', async () => {
+    const id = 'b'.repeat(32); const logo = 'd'.repeat(32); const out = 'c'.repeat(32);
+    routes.set('POST /api/ai/apply-logo', () => ({ body: { success: true, data: { assetId: out, width: 1536, height: 2752, metal: '#9a9ea3', metalSource: 'scene', foldWarning: false, credits: 0, timings: { totalMs: 900 } } } }));
+    const client = await connect();
+    const r = await client.callTool({ name: 'vivid_apply_logo', arguments: { source: id, logo, region: { x: 0.3, y: 0.4, w: 0.4, h: 0.1 }, target: 'ignored', curvature: 30 } });
+    expect(calls[0].body).toMatchObject({ sourceAssetId: id, logoUrl: 'https://api.test/api/assets/' + logo + '/download', region: { x: 0.3, y: 0.4, w: 0.4, h: 0.1 }, material: 'steel', remove: 'auto', curvature: 30 });
+    expect(calls[0].body.target).toBeUndefined();
+    expect(calls[0].body.async).toBeUndefined();
+    const data = JSON.parse(textOf(r));
+    expect(data).toMatchObject({ assetId: out, metalSource: 'scene', credits: 0, downloadUrl: 'https://api.test/api/assets/' + out + '/download' });
+    expect(data.timings).toBeUndefined();
+  });
+
+  it('vivid_apply_logo refuses ink without a colour', async () => {
+    const client = await connect();
+    const r = await client.callTool({ name: 'vivid_apply_logo', arguments: { source: 'b'.repeat(32), material: 'ink' } });
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain('ink colour');
+    expect(calls.length).toBe(0);
   });
 
   it('vivid_retouch refuses a call without target, region or mask', async () => {
@@ -881,6 +902,28 @@ describe('analysisSecondsFor', () => {
       expect(calls.find((c) => c.path === '/api/ai/retouch')!.body).toMatchObject({ async: true, sourceAssetId: 'a'.repeat(32) });
       expect(out).toMatchObject({ jobId: 'r1', status: 'completed', downloadUrl: 'https://api.test/signed' });
       expect(out.hint).toBeUndefined();
+    });
+
+    it('vivid_apply_logo runs async and reads the result from the tracking job', async () => {
+      const out = 'f'.repeat(32);
+      routes.set('POST /api/ai/apply-logo', () => ({ status: 202, body: { success: true, data: { jobId: 'l1', status: 'processing' } } }));
+      routes.set('GET /api/jobs/l1', () => ({ body: { success: true, data: { id: 'l1', status: 'completed', output: JSON.stringify({ kind: 'apply-logo', assetId: out, metalSource: 'scene', refine: { model: 'nano-banana', accepted: true }, credits: 6, timings: { totalMs: 1 } }) } } }));
+      routes.set('POST /api/assets/links', () => ({ body: { success: true, data: { links: { [out]: 'https://api.test/signed' } } } }));
+      const client = await connectRemote();
+      const res = JSON.parse(textOf(await client.callTool({ name: 'vivid_apply_logo', arguments: { source: 'a'.repeat(32), refine: 'nano-banana' } })));
+      expect(calls.find((c) => c.path === '/api/ai/apply-logo')!.body).toMatchObject({ async: true, sourceAssetId: 'a'.repeat(32), refine: 'nano-banana' });
+      expect(res).toMatchObject({ jobId: 'l1', status: 'completed', assetId: out, credits: 6, refine: { accepted: true }, downloadUrl: 'https://api.test/signed' });
+      expect(res.kind).toBeUndefined();
+      expect(res.timings).toBeUndefined();
+    });
+
+    it('vivid_apply_logo turns a failed tracking job into a tool error', async () => {
+      routes.set('GET /api/jobs/l2', () => ({ body: { success: true, data: { id: 'l2', status: 'failed', output: JSON.stringify({ kind: 'apply-logo', error: 'logo not found on the product', status: 422 }) } } }));
+      const client = await connectRemote();
+      const r = await client.callTool({ name: 'vivid_apply_logo', arguments: { source: 'a'.repeat(32), jobId: 'l2' } });
+      expect(r.isError).toBe(true);
+      expect(textOf(r)).toContain('logo not found on the product');
+      expect(calls.some((c) => c.path === '/api/ai/apply-logo')).toBe(false);
     });
 
     it('vivid_analyze_product resumes a running analysis by jobId without starting a new one', async () => {

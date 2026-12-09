@@ -51,6 +51,14 @@ Cast them with `testimonials:["Name"]` in `vivid_generate_image`. Never build a 
 - Models: `nano-banana` (default, 6 cr, best fidelity), `seedream` (4), `grok` (3), `z-image` (2, needs region or mask).
 - The prompt says what the target should **become**: material, colour, shape.
 
+## Put the real logo on a product (engraving / print)
+
+Image models garble lettering. For a brand name on a bottle, thermos, can or cup use `vivid_apply_logo {source, logo?, region | target, material?}`: it warps the real logo file onto the product (it never redraws the letters) and removes the garbled mark first. Free.
+- `region` `{x,y,w,h}` around the printed area gives the best result; `target` is located by vision.
+- `material`: `steel` (default, engraving in the metal already in the scene), `logo` (its own colours), `ink` + `ink` hex.
+- Look at the result, then adjust `curvature` (0–80), `turn`, `size` or a tighter `region` and call again.
+- `refine: "nano-banana"` (6 cr) re-renders only the material inside the letter shape so it matches the scene's light; a check keeps the free result if the shape changed (`refine.accepted: false`).
+
 ## Check fidelity against the real product (QC)
 
 `vivid_compare_product {candidate, reference, skuDescription?, focus?}` → `match` 0–1, verdict `pass|review|fail`, differences with severity, and a `fixPrompt`. 1 credit.

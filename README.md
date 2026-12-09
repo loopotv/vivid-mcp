@@ -28,6 +28,7 @@ MCP server for [VIVID](https://vividai.tv) — the AI content studio for e-comme
 | `vivid_search_sounds` | Search Freesound.org for existing music, loops and sound effects (free). Commercial-safe licenses only by default (CC0, CC BY), with a ready attribution line for CC BY; returns MP3 preview URLs to drop into a timeline |
 | `vivid_transcribe` | Speech-to-text (Deepgram Nova-3, free): per-word timestamps, readable cues, SRT/VTT export — from an asset, URL or local file |
 | `vivid_retouch` | Edit ONE object of an image (text target, region or mask), rest byte-identical — 2–6 credits |
+| `vivid_apply_logo` | Put the real logo on a product (bottles, thermos, cans) as engraved steel, its own colours or ink, without redrawing the letters — free; optional AI material pass 4–12 credits |
 | `vivid_upscale_image` | Upscale an image 2×/4× into a new asset: `faithful` (Bria, 4 cr), `sharp` (Crystal, 5/20 cr), `editorial` (Clarity Pro, 2.5 cr/MP); quality gate, free `quote` |
 | `vivid_upscale_video` | Upscale a video into a new asset: `faithful` (FLUX Video Upscale, ≤20 s, 1080p/2K, keeps the product) or `sharp` (1080p/2K/4K, up to 60 s, crisper, cheaper); free `quote` |
 | `vivid_finalize_video_draft` | Seedance 2.5: after `vivid_generate_video draft=true` (cheap 480p preview), render the same shot at native 1080p — once per draft, within 7 days |
