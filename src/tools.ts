@@ -299,6 +299,9 @@ function summariseModel(m: AiModel) {
   } else {
     summary.creditsPerImage = m.credits_per_use;
     if (caps.creditRates) summary.creditRates = caps.creditRates;
+    // Nano Banana 3: each reference image is billed on top, at cost.
+    if (caps.creditsPerReference) summary.creditsPerReferenceImage = caps.creditsPerReference;
+    if (caps.maxImages) summary.maxReferenceImages = caps.maxImages;
     if (caps.aspectRatios) summary.aspectRatios = caps.aspectRatios;
     if (caps.resolutions) summary.resolutions = caps.resolutions;
   }

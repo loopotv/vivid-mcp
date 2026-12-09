@@ -118,6 +118,17 @@ describe('vivid-mcp tools', () => {
     expect(out[0].supports).toEqual(['startFrame', 'reference']);
   });
 
+  it('vivid_list_models shows the per-reference price of image models (Nano Banana 3)', async () => {
+    routes.set('GET /api/ai/models', () => ({ body: { success: true, data: [{
+      slug: 'nano-banana-3', display_name: 'Nano Banana 3', provider: 'wavespeed', type: 'image', speed: 'slow',
+      credits_per_use: 10, credits_per_second: 0, tier_access: '["starter"]', description: null,
+      capabilities: { creditRates: { '1K': 10, '2K': 14, '4K': 28 }, resolutions: ['1K', '2K', '4K'], maxImages: 14, creditsPerReference: 0.5 },
+    }] } }));
+    const client = await connect();
+    const out = JSON.parse(textOf(await client.callTool({ name: 'vivid_list_models', arguments: { type: 'image' } })));
+    expect(out[0]).toMatchObject({ slug: 'nano-banana-3', creditRates: { '1K': 10 }, creditsPerReferenceImage: 0.5, maxReferenceImages: 14 });
+  });
+
   it('vivid_list_models explains the inputs and billing of the lip-sync models', async () => {
     routes.set('GET /api/ai/models', () => ({ body: { success: true, data: [
       { slug: 'lipsync-2', display_name: 'Lipsync 2', provider: 'wavespeed', type: 'video', credits_per_use: 0, credits_per_second: 5, tier_access: '["starter"]', description: null,
