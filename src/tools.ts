@@ -1207,13 +1207,14 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
 
   server.registerTool('vivid_retouch', {
     title: 'Retouch one object in an image (masked edit)',
-    description: 'Edit ONLY one object/area of an image and leave every other pixel untouched — e.g. "the ring on the left hand" → "make it a plain yellow gold band". Say WHERE with `target` (plain text: the tool locates it with a two-pass labelled-grid vision step, ~40–60 s), or `region` {x,y,w,h} as fractions of the frame, or a `mask` image (white = edit). A square crop around the target goes to the edit model at full resolution and the original bytes are composited back outside a feathered region, so the rest of the photo is byte-identical. Models: nano-banana (default, 6 credits), seedream (4), grok (3), z-image (2, true mask inpaint — needs region or mask), flux-3.1 (12, FLUX 3.1 quality: most photographic materials and surfaces; takes a product like nano-banana and seedream).' + (openai ? ' Images showing a recognisable person are refused unless they come from the VIVID gallery.' : '') + ' Returns the new asset id + download URL; chain with vivid_compare_product to verify against the SKU and feed its fixPrompt back here.',
+    description: 'Edit ONLY one object/area of an image and leave every other pixel untouched — e.g. "the ring on the left hand" → "make it a plain yellow gold band". Say WHERE with `target` (plain text: the tool locates it with a two-pass labelled-grid vision step, ~40–60 s), or `region` {x,y,w,h} as fractions of the frame, or a `mask` image (white = edit). A square crop around the target goes to the edit model at full resolution and the original bytes are composited back outside a feathered region, so the rest of the photo is byte-identical. Models: nano-banana (default, 6 credits), seedream (4), grok (3), z-image (2, true mask inpaint — needs region or mask), flux-3.1 (12, FLUX 3.1 quality: most photographic materials and surfaces). To PLACE a product in the area pass `product` (nano-banana, seedream or flux-3.1).' + (openai ? ' Images showing a recognisable person are refused unless they come from the VIVID gallery.' : '') + ' Returns the new asset id + download URL; chain with vivid_compare_product to verify against the SKU and feed its fixPrompt back here.',
     inputSchema: {
       source: z.string().min(1).describe(L('Asset id (32 hex), VIVID temp URL, other URL or local file path of the image to edit.', 'Asset id (32 hex), VIVID temp URL or other URL of the image to edit.')),
       prompt: z.string().min(3).max(1500).describe('What the target should become. Be concrete about material, colour, shape; the tool adds the "change nothing else" constraints.'),
       target: z.string().max(300).optional().describe('Plain-text description of the object/area to edit, e.g. "the ring on the ring finger".'),
       region: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), w: z.number().min(0).max(1), h: z.number().min(0).max(1) }).optional().describe('Explicit bounding box, fractions of width/height (top-left origin). Skips the locate step.'),
       mask: z.string().optional().describe(L('Mask image (white = edit, black = keep), any size: local path, URL or asset id.', 'Mask image (white = edit, black = keep), any size: URL or asset id.')),
+      product: z.string().optional().describe(L('Product to PLACE in the area (a ring, a bag, a bottle…): local path, URL or asset id, ideally on a plain background. Only nano-banana, seedream and flux-3.1 take it; the prompt can then just say how to place it.', 'Product to PLACE in the area (a ring, a bag, a bottle…): URL or asset id, ideally on a plain background. Only nano-banana, seedream and flux-3.1 take it; the prompt can then just say how to place it.')),
       model: z.enum(['nano-banana', 'seedream', 'grok', 'z-image', 'flux-3.1']).default('nano-banana'),
       filename: z.string().optional().describe('Name of the new asset in the gallery.'),
       ...localOnly({ outputDir: z.string().optional().describe('Also download the result into this local directory.') }),
@@ -1240,6 +1241,11 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
     if (a.mask) {
       const m = await imageRef(a.mask);
       body.maskUrl = m.url ?? `${client.apiUrl}/api/assets/${m.assetId}/download`;
+    }
+    if (a.product) {
+      if (a.model === 'grok' || a.model === 'z-image') throw new VividApiError(`${a.model} does not take a product: use nano-banana, seedream or flux-3.1`, 400);
+      const p = await imageRef(a.product);
+      body.objectUrl = p.url ?? `${client.apiUrl}/api/assets/${p.assetId}/download`;
     }
     if (!io) {
       const { data: started } = await client.post<{ jobId: string }>('/api/ai/retouch', { ...body, async: true });

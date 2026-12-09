@@ -452,6 +452,17 @@ describe('vivid-mcp tools', () => {
     expect(JSON.parse(textOf(r))).toMatchObject({ assetId: 'c'.repeat(32), downloadUrl: 'https://api.test/api/assets/' + 'c'.repeat(32) + '/download', credits: 6 });
   });
 
+  it('vivid_retouch sends the product as objectUrl and refuses it on models that cannot take one', async () => {
+    const id = 'b'.repeat(32); const prod = 'd'.repeat(32);
+    routes.set('POST /api/ai/retouch', () => ({ body: { success: true, data: { jobId: 'j1', assetId: 'c'.repeat(32), downloadUrl: '/api/assets/' + 'c'.repeat(32) + '/download', model: 'flux-3.1', credits: 12 } } }));
+    const client = await connect();
+    await client.callTool({ name: 'vivid_retouch', arguments: { source: id, region: { x: 0.2, y: 0.2, w: 0.3, h: 0.3 }, prompt: 'place it on the table', product: prod, model: 'flux-3.1' } });
+    expect(calls[0].body).toMatchObject({ sourceAssetId: id, model: 'flux-3.1', objectUrl: 'https://api.test/api/assets/' + prod + '/download' });
+    const r = await client.callTool({ name: 'vivid_retouch', arguments: { source: id, target: 'the table', prompt: 'place it', product: prod, model: 'grok' } });
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain('does not take a product');
+  });
+
   it('vivid_retouch refuses a call without target, region or mask', async () => {
     const client = await connect();
     const r = await client.callTool({ name: 'vivid_retouch', arguments: { source: 'b'.repeat(32), prompt: 'gold band' } });
