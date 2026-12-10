@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { VividClient, VividApiError } from './client.js';
 import type { LocalIo } from './tools.js';
 import { recordUi, siteFor, type RecordStep } from './recorder.js';
+import { fitImageForAnalysis } from './fit-image.js';
 
 /**
  * Everything that needs the user's machine: Node file system, the default
@@ -19,6 +20,7 @@ export const nodeIo: LocalIo = {
   mkdir: (dir) => mkdir(dir, { recursive: true }).then(() => undefined),
   writeFile: (path, data) => writeFile(path, data),
   join: (...parts) => join(...parts),
+  fitImage: fitImageForAnalysis,
   openInBrowser(url) {
     try {
       const [cmd, args] = process.platform === 'darwin' ? ['open', [url]]

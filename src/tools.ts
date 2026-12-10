@@ -114,6 +114,8 @@ export interface LocalIo {
   writeFile(path: string, data: Uint8Array | string): Promise<void>;
   join(...parts: string[]): string;
   openInBrowser(url: string): boolean;
+  /** Shrinks a local photo the analysis would refuse (> 15 MP or 15 MB); see fit-image.ts. */
+  fitImage?(bytes: Uint8Array, contentType: string, filename: string): { bytes: Uint8Array; contentType: string; filename: string; resized?: { from: [number, number]; to: [number, number] } };
 }
 
 /**
@@ -874,7 +876,7 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
 
   server.registerTool('vivid_analyze_product', {
     title: 'Analyze a product (save as product)',
-    description: 'Analyze a product from its photos: vision analysis (name, category, colors, material, finish, style, keywords) + a clean e-commerce render, saved to the account as a PRODUCT you can then feature by name in vivid_generate_image `products` (see vivid_list_references). Pass EVERY photo you have of the same product (front first, then back, sides, close-ups of details, labels, fabric) — up to 8 in one call: all of them are read together, so details visible only from one side (back closure, seams, prints, trims) are kept. Never analyze one photo when the user gave several of the same item. Costs 10 credits whatever the number of photos (refunded if the analysis fails) and counts once toward the plan\'s monthly analysis quota. Takes 30–90 s; waits by default. For jewelry the geometry lock may ask the app to confirm the category; the name comes from the analysis (rename in the app if needed).',
+    description: 'Analyze a product from its photos: vision analysis (name, category, colors, material, finish, style, keywords) + a clean e-commerce render, saved to the account as a PRODUCT you can then feature by name in vivid_generate_image `products` (see vivid_list_references). Pass EVERY photo you have of the same product (front first, then back, sides, close-ups of details, labels, fabric) — up to 8 in one call: all of them are read together, so details visible only from one side (back closure, seams, prints, trims) are kept. Never analyze one photo when the user gave several of the same item. ' + L('Local photos over 15 MP or 15 MB (recent phones) are shrunk automatically to about 12 MP before the upload (`resized` in the result); URLs must already be within those limits. ', 'Each photo must be within 15 MP and 15 MB. ') + 'Costs 10 credits whatever the number of photos (refunded if the analysis fails) and counts once toward the plan\'s monthly analysis quota. Takes 30–90 s; waits by default. For jewelry the geometry lock may ask the app to confirm the category; the name comes from the analysis (rename in the app if needed).',
     inputSchema: {
       image: z.string().min(1).optional().describe(L(
         'Product photo: absolute local path (preferred — uploaded as multipart) or URL (JPEG/PNG/WebP, max 15 MB; some CDNs such as Pexels refuse server-side downloads → use a local path). URLs from vivid_upload_file work too. With several photos use `images` instead.',
@@ -896,6 +898,7 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
     const startedAt = Date.now();
     let started: { jobId: string; status: string; originalAssetIds?: string[] };
     let viewsSent = 0;
+    const resized: Array<{ file: string; from: string; to: string }> = [];
     if (a.jobId) {
       started = { jobId: a.jobId, status: 'processing' };
     } else {
@@ -905,17 +908,34 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
       viewsSent = sources.length + assetIds.length;
       if (viewsSent > 8) throw new Error(`At most 8 photos per analysis (got ${viewsSent}). Keep the most informative views: front, back, sides, detail close-ups.`);
       const isUrl = (x: string) => /^https?:\/\//i.test(x);
+      // Local photos over 15 MP / 15 MB (phone shots) are shrunk on this
+      // machine first: the API refuses them.
+      const loadLocal = async (x: string) => {
+        const f = await client.loadSource(x);
+        if (!io?.fitImage) return f;
+        const fit = io.fitImage(new Uint8Array(await f.blob.arrayBuffer()), f.contentType, f.filename);
+        if (!fit.resized) return f;
+        resized.push({ file: f.filename, from: fit.resized.from.join('×'), to: fit.resized.to.join('×') });
+        return { blob: new Blob([fit.bytes as BlobPart], { type: fit.contentType }), filename: fit.filename, contentType: fit.contentType };
+      };
       const form = new FormData();
       if (sources.length && sources.every((x) => !isUrl(x))) {
         // All local: multipart files, in order (the first is the hero).
-        for (const f of await Promise.all(sources.map((x) => client.loadSource(x)))) form.append('image', f.blob, f.filename);
+        for (const f of await Promise.all(sources.map(loadLocal))) form.append('image', f.blob, f.filename);
       } else if (sources.length) {
         // URLs, or URLs mixed with local paths: local files go to temp storage
         // first so the order (hero first) survives. The first view keeps the
         // single `imageUrl` field the API has always read; the rest ride in
         // `imageUrls` (an API that predates them analyzes the first one only —
         // `viewsAnalyzed` below tells).
-        const urls = await Promise.all(sources.map(async (x) => (isUrl(x) ? vividImage(x) : (await client.tempUpload(x, { personCheck: openai })).url)));
+        const urls = await Promise.all(sources.map(async (x) => {
+          if (isUrl(x)) return vividImage(x);
+          const f = await loadLocal(x);
+          const up = new FormData();
+          up.append('file', f.blob, f.filename);
+          if (openai) up.append('personCheck', '1');
+          return (await client.post<{ url: string }>('/api/ai/temp-upload', up)).data.url;
+        }));
         form.append('imageUrl', urls[0]!);
         for (const u of urls.slice(1)) form.append('imageUrls', u);
       }
@@ -931,7 +951,7 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
     const viewsNote = viewsSent > 1 && viewsAnalyzed !== undefined && viewsAnalyzed < viewsSent
       ? `Only ${viewsAnalyzed} of the ${viewsSent} photos reached the analysis.` : undefined;
     const resume = `Still analyzing: call vivid_analyze_product with jobId "${started.jobId}" to keep waiting — do NOT start a new analysis.`;
-    const views = viewsSent ? { viewsAnalyzed: viewsAnalyzed ?? viewsSent, ...(viewsNote ? { warning: viewsNote } : {}) } : {};
+    const views = viewsSent ? { viewsAnalyzed: viewsAnalyzed ?? viewsSent, ...(resized.length ? { resized } : {}), ...(viewsNote ? { warning: viewsNote } : {}) } : {};
     if (!a.wait) return json({ jobId: started.jobId, status: started.status, ...views, hint: resume });
     const deadline = Date.now() + remaining(startedAt, a.timeoutSec);
     let last: AnalyzeStatus = { status: 'processing' };

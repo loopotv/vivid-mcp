@@ -44,6 +44,8 @@
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^0.10.3",
     "@modelcontextprotocol/sdk": "^1.30.0",
+    "jpeg-js": "^0.4.4",
+    "pngjs": "^7.0.0",
     "vivid-editor-core": "^0.7.0",
     "zod": "^4.5.4",
     "zustand": "^5.0.15"
@@ -51,6 +53,7 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20260922.1",
     "@types/node": "^26.4.1",
+    "@types/pngjs": "^6.0.5",
     "tsx": "^4.23.13",
     "typescript": "^7.0.2",
     "vitest": "^4.1.11",

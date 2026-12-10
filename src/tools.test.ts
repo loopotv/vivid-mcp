@@ -313,6 +313,30 @@ describe('vivid-mcp tools', () => {
     expect(out).toMatchObject({ jobId: 'an6', viewsAnalyzed: 1, warning: 'Only 1 of the 2 photos reached the analysis.' });
   });
 
+  it('vivid_analyze_product shrinks a local photo over 15 MP before sending it', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const jpeg = (await import('jpeg-js')).default;
+    const w = 4800; const h = 3400; // 16.3 MP
+    const enc = jpeg.encode({ data: new Uint8Array(w * h * 4).fill(200), width: w, height: h }, 50).data;
+    const p = join(mkdtempSync(join(tmpdir(), 'vivid-big-')), 'phone.jpg');
+    writeFileSync(p, enc);
+    let sentBytes = 0;
+    routes.set('POST /api/ai/analyze-image', (init) => {
+      const f = (init.body as FormData).get('image') as File;
+      expect(f.name).toBe('phone.jpg');
+      sentBytes = f.size;
+      return { status: 202, body: { success: true, data: { jobId: 'an7', status: 'processing', originalAssetIds: ['o1'] } } };
+    });
+    const client = await connect();
+    const out = JSON.parse(textOf(await client.callTool({ name: 'vivid_analyze_product', arguments: { image: p, wait: false } })));
+    expect(out.resized).toEqual([{ file: 'phone.jpg', from: '4800×3400', to: expect.stringMatching(/^\d+×\d+$/) }]);
+    const [tw, th] = out.resized[0].to.split('×').map(Number);
+    expect(tw * th).toBeLessThanOrEqual(15_000_000);
+    expect(sentBytes).toBeGreaterThan(0);
+  }, 60000);
+
   it('vivid_analyze_product refuses more than 8 views', async () => {
     const client = await connect();
     const r = await client.callTool({ name: 'vivid_analyze_product', arguments: { image: 'https://cdn.test/0.jpg', images: Array.from({ length: 8 }, (_, i) => `https://cdn.test/${i + 1}.jpg`) } });
