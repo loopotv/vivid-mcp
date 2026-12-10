@@ -20,7 +20,7 @@ MCP server for [VIVID](https://vividai.tv) — the AI content studio for e-comme
 | `vivid_upload_file` | Upload a local file or URL to use as reference / start frame / audio |
 | `vivid_upload_link` | Upload link for files the server cannot read (hosted connector): `curl -T` from a shell, or a drop page for the user; then the file URLs |
 | `vivid_list_references` | Saved products (from product analysis) and testimonials / characters with names and ids — use the names in `vivid_generate_image` `products` / `testimonials`, like #Product / @Testimonial in the app |
-| `vivid_analyze_product` · `vivid_create_testimonial` | Save a product from a photo (free, plan quota) or create a reusable testimonial from three photos or attributes (50 credits) — both then usable by name |
+| `vivid_analyze_product` · `vivid_create_testimonial` | Save a product from its photos — up to 8 views of the same item read together (10 credits, plan quota) or create a reusable testimonial from three photos or attributes (50 credits) — both then usable by name |
 | `vivid_list_voices` | TTS providers and preset voices with credit cost |
 | `vivid_chat` | One chat completion on VIVID's LLM routing — Grok, Claude, OpenAI GPT, Kimi (Wavespeed)  |
 | `vivid_generate_music` · `vivid_music_status` · `vivid_list_music_providers` | Unique track from a brief — Suno V6 (default, 6 credits for two takes, exact length for instrumentals) or MiniMax Music 3.0 (14 credits, length is a hint, trim in the editor); vocals optional, charged when ready. Rendering takes 20 s–3 min: the tool waits up to `waitSec`, then returns a `taskId` for `vivid_music_status` |

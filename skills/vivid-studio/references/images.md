@@ -12,7 +12,8 @@ Ask only for what is missing, in one message:
 ## Generate product photos
 
 1. `vivid_list_references {type:"product"}`: if the product is already saved, use its **name** in `products`. VIVID locks its colours and geometry, which is what keeps it faithful across shots.
-2. Not saved? Either upload the photo (`vivid_upload_file`) and pass the URL in `objectImageUrls`, or — if the user will reuse it — save it first with `vivid_analyze_product` (see below).
+2. Not saved? Either upload the photos (`vivid_upload_file`) and pass the URLs in `objectImageUrls`, or — if the user will reuse it — save it first with `vivid_analyze_product` (see below). When the user gave several photos of the product, use **all** of them, never only the first.
+   - Garments and anything whose details matter (back closure, seams, prints, trims, labels): pass the original photos in `objectImageUrls` **as well as** the saved product in `products`. The saved product carries one clean render; the originals carry the details visible only from one side. Stay within the model's `maxReferenceImages` (vivid_list_models).
 3. `vivid_list_models {type:"image"}`: choose the model and announce the cost of the batch (price × `numImages`). For images that must carry legible text (claims, labels, posters) prefer `ideogram-4.5`. Reading the price:
    - Only `creditsPerImage` → that is the price.
    - `creditRates` keyed by resolution (`"1K"`, `"2K"`, `"4K"`) → pass `resolution` explicitly and quote that key. Without `resolution` the flat `creditsPerImage` may be charged instead, which can be higher.
@@ -29,7 +30,7 @@ When the product or the person comes from a reference, describe the **scene**, n
 
 ## Save a product (reusable by name)
 
-`vivid_analyze_product {image | assetId, description?, locale}` → vision analysis (name, category, colours, material) plus a clean e-commerce render, saved to the account. 10 credits (refunded on failure), 30–90 s — announce it before the call. Report the assigned name; from then on pass it in `products`.
+`vivid_analyze_product {image | images[], assetId | assetIds[], description?, locale}` → vision analysis (name, category, colours, material) plus a clean e-commerce render, saved to the account. Pass **every** photo of the same product in one call (front first, then back, sides, detail close-ups; up to 8): all of them are read together and the extra views feed the render. 10 credits whatever the number of photos (refunded on failure), 30–90 s — announce it before the call. Check `viewsAnalyzed` in the result: if it is lower than the photos you sent, tell the user. Report the assigned name; from then on pass it in `products`.
 
 Product reference sheet: `vivid_product_sheet {product}` returns the current sheet and the price of a new one (free call). `vivid_create_product_sheet {product}` draws a 2×2 grid (front, two angles, worn/in use), checks every panel against the real photo and regenerates a failed one for free. Pass side/back photos in `extraPhotos` when the user has them — unseen angles are otherwise reconstructed.
 

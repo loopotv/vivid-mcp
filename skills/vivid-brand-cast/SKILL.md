@@ -18,12 +18,12 @@ Call `vivid_list_references` before anything else and show the user the names. M
 
 ## Save a product
 
-1. Get the photo: a local file or a public URL. One clear shot of the product, no clutter.
-2. Call `vivid_analyze_product` with an optional short `description` ("silver bracelet with blue pearls") and the user's language in `locale`.
+1. Get the photos: local files or public URLs. Clear shots of the product, no clutter — the front, plus every other view the user has (back, sides, detail close-ups).
+2. Call `vivid_analyze_product` with all of them at once (`images`, front first, up to 8), an optional short `description` ("silver bracelet with blue pearls") and the user's language in `locale`. Never send only one photo when the user gave several of the same item.
 3. It returns the analysis (name, category, colours, material) and a clean e-commerce render, and saves the product to the account. Report the assigned name — the user can rename it in the app.
 4. From then on, pass that name in `vivid_generate_image` `products`.
 
-It costs 10 credits (refunded if the analysis fails) and counts against the plan's monthly analysis quota.
+It costs 10 credits whatever the number of photos (refunded if the analysis fails) and counts against the plan's monthly analysis quota.
 
 ## Create a testimonial
 

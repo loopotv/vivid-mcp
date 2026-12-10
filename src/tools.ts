@@ -873,13 +873,17 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
   }));
 
   server.registerTool('vivid_analyze_product', {
-    title: 'Analyze a product photo (save as product)',
-    description: 'Analyze a product photo: vision analysis (name, category, colors, material, finish, style, keywords) + a clean e-commerce render, saved to the account as a PRODUCT you can then feature by name in vivid_generate_image `products` (see vivid_list_references). Costs 10 credits (refunded if the analysis fails) and counts toward the plan\'s monthly analysis quota. Takes 30–90 s; waits by default. For jewelry the geometry lock may ask the app to confirm the category; the name comes from the analysis (rename in the app if needed).',
+    title: 'Analyze a product (save as product)',
+    description: 'Analyze a product from its photos: vision analysis (name, category, colors, material, finish, style, keywords) + a clean e-commerce render, saved to the account as a PRODUCT you can then feature by name in vivid_generate_image `products` (see vivid_list_references). Pass EVERY photo you have of the same product (front first, then back, sides, close-ups of details, labels, fabric) — up to 8 in one call: all of them are read together, so details visible only from one side (back closure, seams, prints, trims) are kept. Never analyze one photo when the user gave several of the same item. Costs 10 credits whatever the number of photos (refunded if the analysis fails) and counts once toward the plan\'s monthly analysis quota. Takes 30–90 s; waits by default. For jewelry the geometry lock may ask the app to confirm the category; the name comes from the analysis (rename in the app if needed).',
     inputSchema: {
       image: z.string().min(1).optional().describe(L(
-        'Product photo: absolute local path (preferred — uploaded as multipart) or URL (JPEG/PNG/WebP, max 15 MB; some CDNs such as Pexels refuse server-side downloads → use a local path). URLs from vivid_upload_file work too.',
-        'Product photo URL (JPEG/PNG/WebP, max 15 MB) — a public URL or one returned by vivid_upload_file.')),
+        'Product photo: absolute local path (preferred — uploaded as multipart) or URL (JPEG/PNG/WebP, max 15 MB; some CDNs such as Pexels refuse server-side downloads → use a local path). URLs from vivid_upload_file work too. With several photos use `images` instead.',
+        'Product photo URL (JPEG/PNG/WebP, max 15 MB) — a public URL or one returned by vivid_upload_file. With several photos use `images` instead.')),
+      images: z.array(z.string().min(1)).max(8).optional().describe(L(
+        'All the photos of the SAME product (absolute local paths or URLs, up to 8 together with `image` and `assetIds`). The first is the main view.',
+        'All the photos of the SAME product (URLs, up to 8 together with `image` and `assetIds`). The first is the main view.')),
       assetId: z.string().optional().describe('Analyze a photo already in the VIVID gallery (asset id from vivid_list_assets) instead of `image`.'),
+      assetIds: z.array(z.string().min(1)).max(8).optional().describe('Several gallery photos of the SAME product (asset ids). They follow `image` / `images` when both are given.'),
       jobId: z.string().optional().describe('Resume waiting on an analysis that returned status "processing" (no new analysis, no quota).'),
       description: z.string().max(1000).optional().describe('What the product is, to help the analysis (e.g. "silver bracelet with blue pearls").'),
       locale: z.enum(['it', 'en', 'es']).default('it').describe('Language of the generated name/description.'),
@@ -890,21 +894,45 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   }, g(async (a) => {
     const startedAt = Date.now();
-    let started: { jobId: string; status: string };
+    let started: { jobId: string; status: string; originalAssetIds?: string[] };
+    let viewsSent = 0;
     if (a.jobId) {
       started = { jobId: a.jobId, status: 'processing' };
     } else {
-      if (!a.image && !a.assetId) throw new Error(L('Pass `image` (local path or URL) or `assetId`.', 'Pass `image` (URL) or `assetId`.'));
+      const sources = [...new Set([a.image, ...(a.images ?? [])].filter((x): x is string => !!x))];
+      const assetIds = [...new Set([a.assetId, ...(a.assetIds ?? [])].filter((x): x is string => !!x))];
+      if (!sources.length && !assetIds.length) throw new Error(L('Pass `image` / `images` (local paths or URLs) or `assetId` / `assetIds`.', 'Pass `image` / `images` (URLs) or `assetId` / `assetIds`.'));
+      viewsSent = sources.length + assetIds.length;
+      if (viewsSent > 8) throw new Error(`At most 8 photos per analysis (got ${viewsSent}). Keep the most informative views: front, back, sides, detail close-ups.`);
+      const isUrl = (x: string) => /^https?:\/\//i.test(x);
       const form = new FormData();
-      if (!a.image) form.append('assetId', a.assetId!);
-      else if (/^https?:\/\//i.test(a.image)) form.append('imageUrl', await vividImage(a.image));
-      else { const f = await client.loadSource(a.image); form.append('image', f.blob, f.filename); }
+      if (sources.length && sources.every((x) => !isUrl(x))) {
+        // All local: multipart files, in order (the first is the hero).
+        for (const f of await Promise.all(sources.map((x) => client.loadSource(x)))) form.append('image', f.blob, f.filename);
+      } else if (sources.length) {
+        // URLs, or URLs mixed with local paths: local files go to temp storage
+        // first so the order (hero first) survives. The first view keeps the
+        // single `imageUrl` field the API has always read; the rest ride in
+        // `imageUrls` (an API that predates them analyzes the first one only —
+        // `viewsAnalyzed` below tells).
+        const urls = await Promise.all(sources.map(async (x) => (isUrl(x) ? vividImage(x) : (await client.tempUpload(x, { personCheck: openai })).url)));
+        form.append('imageUrl', urls[0]!);
+        for (const u of urls.slice(1)) form.append('imageUrls', u);
+      }
+      if (assetIds.length) {
+        if (sources.length) for (const id of assetIds) form.append('assetIds', id);
+        else { form.append('assetId', assetIds[0]!); for (const id of assetIds.slice(1)) form.append('assetIds', id); }
+      }
       if (a.description) form.append('description', a.description);
       form.append('locale', a.locale);
-      started = (await client.post<{ jobId: string; status: string }>('/api/ai/analyze-image', form)).data;
+      started = (await client.post<{ jobId: string; status: string; originalAssetIds?: string[] }>('/api/ai/analyze-image', form)).data;
     }
+    const viewsAnalyzed = started.originalAssetIds?.length;
+    const viewsNote = viewsSent > 1 && viewsAnalyzed !== undefined && viewsAnalyzed < viewsSent
+      ? `Only ${viewsAnalyzed} of the ${viewsSent} photos reached the analysis.` : undefined;
     const resume = `Still analyzing: call vivid_analyze_product with jobId "${started.jobId}" to keep waiting — do NOT start a new analysis.`;
-    if (!a.wait) return json({ jobId: started.jobId, status: started.status, hint: resume });
+    const views = viewsSent ? { viewsAnalyzed: viewsAnalyzed ?? viewsSent, ...(viewsNote ? { warning: viewsNote } : {}) } : {};
+    if (!a.wait) return json({ jobId: started.jobId, status: started.status, ...views, hint: resume });
     const deadline = Date.now() + remaining(startedAt, a.timeoutSec);
     let last: AnalyzeStatus = { status: 'processing' };
     while (Date.now() < deadline) {
@@ -914,7 +942,7 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
     }
     const an = last.analysis ?? {};
     return json({
-      jobId: started.jobId, status: last.status, error: last.error ?? undefined,
+      jobId: started.jobId, status: last.status, error: last.error ?? undefined, ...views,
       name: an.title, productAssetId: last.generatedAssetId ?? undefined, originalAssetId: last.originalAssetId ?? undefined,
       analysis: last.analysis ? { category: an.category, description: an.description, colors: an.colors, material: an.material, finish: an.finish, style: an.style, keywords: an.keywords } : undefined,
       downloadUrl: await dl(last.generatedAssetId ?? undefined),

@@ -246,6 +246,81 @@ describe('vivid-mcp tools', () => {
     expect(bad.isError).toBe(true);
   });
 
+  it('vivid_analyze_product sends every view of the product, hero first', async () => {
+    routes.set('POST /api/ai/analyze-image', (init) => {
+      const fd = init.body as FormData;
+      expect(fd.get('imageUrl')).toBe('https://cdn.test/front.jpg');
+      expect(fd.getAll('imageUrls')).toEqual(['https://cdn.test/back.jpg', 'https://cdn.test/side.jpg']);
+      expect(fd.getAll('assetIds')).toEqual(['d1']);
+      expect(fd.get('assetId')).toBeNull();
+      return { status: 202, body: { success: true, data: { jobId: 'an3', status: 'processing', originalAssetIds: ['o1', 'o2', 'o3', 'o4'] } } };
+    });
+    const client = await connect();
+    const r = await client.callTool({ name: 'vivid_analyze_product', arguments: {
+      image: 'https://cdn.test/front.jpg', images: ['https://cdn.test/back.jpg', 'https://cdn.test/side.jpg', 'https://cdn.test/front.jpg'],
+      assetIds: ['d1'], wait: false,
+    } });
+    expect(JSON.parse(textOf(r))).toMatchObject({ jobId: 'an3', viewsAnalyzed: 4 });
+    expect(JSON.parse(textOf(r)).warning).toBeUndefined();
+  });
+
+  it('vivid_analyze_product sends several gallery assets with assetId first', async () => {
+    routes.set('POST /api/ai/analyze-image', (init) => {
+      const fd = init.body as FormData;
+      expect(fd.get('assetId')).toBe('a1');
+      expect(fd.getAll('assetIds')).toEqual(['a2', 'a3']);
+      expect(fd.get('imageUrl')).toBeNull();
+      return { status: 202, body: { success: true, data: { jobId: 'an4', status: 'processing', originalAssetIds: ['o1', 'o2', 'o3'] } } };
+    });
+    const client = await connectRemote();
+    const r = await client.callTool({ name: 'vivid_analyze_product', arguments: { assetIds: ['a1', 'a2', 'a3'], wait: false } });
+    expect(JSON.parse(textOf(r))).toMatchObject({ jobId: 'an4', viewsAnalyzed: 3 });
+  });
+
+  it('vivid_analyze_product uploads local views as files and keeps their order', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const dir = mkdtempSync(join(tmpdir(), 'vivid-views-'));
+    const paths = ['front.jpg', 'back.jpg'].map((n) => { const p = join(dir, n); writeFileSync(p, Buffer.from([0xff, 0xd8, 0xff])); return p; });
+    routes.set('POST /api/ai/analyze-image', (init) => {
+      const fd = init.body as FormData;
+      expect((fd.getAll('image') as File[]).map((f) => f.name)).toEqual(['front.jpg', 'back.jpg']);
+      expect(fd.get('imageUrl')).toBeNull();
+      return { status: 202, body: { success: true, data: { jobId: 'an5', status: 'processing', originalAssetIds: ['o1', 'o2'] } } };
+    });
+    const client = await connect();
+    const r = await client.callTool({ name: 'vivid_analyze_product', arguments: { images: paths, wait: false } });
+    expect(JSON.parse(textOf(r))).toMatchObject({ jobId: 'an5', viewsAnalyzed: 2 });
+  });
+
+  it('vivid_analyze_product moves local views to temp storage when mixed with URLs, and warns when the API dropped some', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const p = join(mkdtempSync(join(tmpdir(), 'vivid-views-')), 'back.jpg');
+    writeFileSync(p, Buffer.from([0xff, 0xd8, 0xff]));
+    routes.set('POST /api/ai/temp-upload', () => ({ body: { success: true, data: { url: 'https://api.test/api/temp/tmp/back.jpg', key: 'tmp/back.jpg' } } }));
+    routes.set('POST /api/ai/analyze-image', (init) => {
+      const fd = init.body as FormData;
+      expect(fd.get('imageUrl')).toBe('https://cdn.test/front.jpg');
+      expect(fd.getAll('imageUrls')).toEqual(['https://api.test/api/temp/tmp/back.jpg']);
+      // an API that predates imageUrls keeps the hero only
+      return { status: 202, body: { success: true, data: { jobId: 'an6', status: 'processing', originalAssetIds: ['o1'] } } };
+    });
+    const client = await connect();
+    const out = JSON.parse(textOf(await client.callTool({ name: 'vivid_analyze_product', arguments: { images: ['https://cdn.test/front.jpg', p], wait: false } })));
+    expect(out).toMatchObject({ jobId: 'an6', viewsAnalyzed: 1, warning: 'Only 1 of the 2 photos reached the analysis.' });
+  });
+
+  it('vivid_analyze_product refuses more than 8 views', async () => {
+    const client = await connect();
+    const r = await client.callTool({ name: 'vivid_analyze_product', arguments: { image: 'https://cdn.test/0.jpg', images: Array.from({ length: 8 }, (_, i) => `https://cdn.test/${i + 1}.jpg`) } });
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toMatch(/At most 8 photos/);
+    expect(calls.some((c) => c.path === '/api/ai/analyze-image')).toBe(false);
+  });
+
   it('vivid_create_testimonial from attributes posts JSON and returns the assigned name', async () => {
     routes.set('POST /api/ai/create-testimonial-scratch', () => ({ status: 202, body: { success: true, data: { jobId: 't1', status: 'processing' } } }));
     routes.set('GET /api/ai/testimonial-status/t1', () => ({ body: { success: true, data: { status: 'completed', personId: 'Lina', compositeAssetId: 'c1', description: { gender: 'Female' } } } }));
