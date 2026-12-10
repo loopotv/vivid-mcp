@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { readImageDimensions } from './image-dimensions.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { VividClient, VividApiError, extensionFor, sleep } from './client.js';
+import { VividClient, VividApiError, extensionFor, fixExtension, sleep } from './client.js';
 import { ensureBeatAnalysis, editUrlFor, importMedia, loadProject, newProject, saveProject, summarize, subtitlesOf, type AiCommand, type MediaImport } from './editor.js';
 import { openHeadlessProject, projectSchemaV2 } from 'vivid-editor-core';
 import { resolveAssetUrl } from './editor.js';
@@ -754,7 +754,7 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
     inputSchema: {
       assetId: z.string(),
       outputDir: z.string().describe('Absolute directory path where the file will be written (created if missing).'),
-      filename: z.string().optional().describe('Override the file name (extension added from the content type if missing).'),
+      filename: z.string().optional().describe('Override the file name. The extension always follows the real content type (a PNG asked as .jpg is saved as .png): use the returned path.'),
     },
     // writes to the local filesystem and can overwrite a file
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
@@ -762,11 +762,15 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
     const { data: meta } = await client.get<Asset>(`/api/assets/${assetId}`);
     const { bytes, contentType } = await client.download(`/api/assets/${assetId}/download`);
     await io!.mkdir(outputDir);
-    let name = filename ?? meta.filename ?? assetId;
-    if (!/\.[a-z0-9]{2,4}$/i.test(name)) name = `${name}.${extensionFor(contentType)}`;
+    const asked = filename ?? meta.filename ?? assetId;
+    const name = fixExtension(asked, contentType);
     const path = io!.join(outputDir, name);
     await io!.writeFile(path, bytes);
-    return json({ path, bytes: bytes.byteLength, contentType, ...(meta.disclosure ? { disclosure: meta.disclosure } : {}) });
+    return json({
+      path, bytes: bytes.byteLength, contentType,
+      ...(name !== asked && filename ? { note: `Saved as ${name}: the file is ${contentType}, not what "${asked}" says.` } : {}),
+      ...(meta.disclosure ? { disclosure: meta.disclosure } : {}),
+    });
   }));
   }
 

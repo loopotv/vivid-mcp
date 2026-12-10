@@ -221,4 +221,21 @@ export function extensionFor(contentType: string): string {
   return map[contentType.split(';')[0]] ?? 'bin';
 }
 
+/**
+ * The file name with the extension of what the bytes really are. A PNG saved as
+ * "photo.jpg" shows as a blank icon in Finder/QuickLook and confuses tools that
+ * trust the extension, so a media extension that disagrees with the content type
+ * is replaced; a missing one is added. Unknown types keep the name as asked.
+ */
+const MEDIA_EXT = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'heic', 'mp4', 'mov', 'qt', 'webm', 'mp3', 'wav', 'm4a', 'ogg', 'aac']);
+export function fixExtension(name: string, contentType: string): string {
+  const want = extensionFor(contentType);
+  const m = /\.([a-z0-9]{2,4})$/i.exec(name);
+  const have = m?.[1].toLowerCase();
+  if (!have || !MEDIA_EXT.has(have)) return want === 'bin' ? name : `${name}.${want}`;
+  if (want === 'bin' || want === 'json' || want === 'txt') return name;
+  const same = have === want || (want === 'jpg' && have === 'jpeg') || (want === 'm4a' && have === 'mp4') || (want === 'mov' && have === 'qt');
+  return same ? name : `${name.slice(0, -m![0].length)}.${want}`;
+}
+
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
