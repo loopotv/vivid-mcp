@@ -246,6 +246,20 @@ describe('vivid-mcp tools', () => {
     expect(bad.isError).toBe(true);
   });
 
+  it('vivid_analyze_product resumes with a jobId wrapped in a list (models do that), no new analysis', async () => {
+    routes.set('POST /api/ai/analyze-image', () => { throw new Error('must not start a new analysis'); });
+    routes.set('GET /api/ai/analyze-status/an9', () => ({ body: { success: true, data: { status: 'completed', analysis: { title: 'Abito Blu', category: 'dress' }, generatedAssetId: 'e9', originalAssetId: 'o9' } } }));
+    const client = await connect();
+    const r = await client.callTool({ name: 'vivid_analyze_product', arguments: { images: ['/tmp/a.jpg', '/tmp/b.jpg'], jobId: ['an9'], timeoutSec: 20 } });
+    expect(r.isError).toBeFalsy();
+    expect(JSON.parse(textOf(r))).toMatchObject({ status: 'completed', name: 'Abito Blu' });
+    const tools = await client.listTools();
+    const props = tools.tools.find((t) => t.name === 'vivid_analyze_product')!.inputSchema.properties as Record<string, { type?: string }>;
+    expect(props.jobId.type).toBe('string');
+    const two = await client.callTool({ name: 'vivid_job_status', arguments: { jobId: ['a', 'b'] } });
+    expect(two.isError).toBe(true);
+  }, 20000);
+
   it('vivid_analyze_product sends every view of the product, hero first', async () => {
     routes.set('POST /api/ai/analyze-image', (init) => {
       const fd = init.body as FormData;

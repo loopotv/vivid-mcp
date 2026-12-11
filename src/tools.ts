@@ -1,4 +1,11 @@
 import { z } from 'zod';
+
+/**
+ * One id, as a string. Models sometimes wrap it in a list (jobId: ["abc"]) when they resume
+ * a call; a list of exactly one is taken as that id instead of failing the whole call.
+ * The JSON schema the client sees stays a plain string.
+ */
+export const oneId = <T extends z.ZodTypeAny>(s: T) => z.preprocess((v) => (Array.isArray(v) && v.length === 1 ? v[0] : v), s);
 import { readImageDimensions } from './image-dimensions.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
@@ -617,7 +624,7 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
     title: 'Finalize a video draft at 1080p',
     description: 'Render a Seedance 2.5 draft (made with vivid_generate_video draft=true) at native 1080p: the SAME shot — prompt, frames, duration, ratio and audio come from the draft — generated again at full resolution, not upscaled. A new video asset; the draft stays. Price: the model\'s draft.finalCreditsPerSecond in vivid_list_models × the draft\'s seconds (79 cr/s at launch). One final per draft: calling it again returns the same job without charging. Drafts expire 7 days after creation. Takes 1–5 minutes: returns the jobId by default — poll with vivid_job_status.',
     inputSchema: {
-      jobId: z.string().min(1).describe('jobId of the completed draft.'),
+      jobId: oneId(z.string().min(1).describe('jobId of the completed draft.')),
       wait: z.boolean().default(false).describe('Block until the 1080p video is ready (polls up to timeoutSec).'),
       timeoutSec: z.number().int().min(30).max(900).default(420),
     },
@@ -642,7 +649,7 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
     title: 'Job status',
     description: 'Check a generation job (image or video). For video jobs this also triggers the provider status refresh, so call it to advance a processing job. Returns status, asset id and download URL when done.',
     inputSchema: {
-      jobId: z.string(),
+      jobId: oneId(z.string()),
     },
     // NOT readOnly: on a processing video job this polls the provider, and the
     // server then records the finished result (status + asset). Nothing new is
@@ -734,7 +741,7 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
   server.registerTool('vivid_get_asset', {
     title: 'Get asset',
     description: 'Metadata for one asset (type, filename, favorite/public flags, share link if public, originating job).',
-    inputSchema: { assetId: z.string() },
+    inputSchema: { assetId: oneId(z.string()) },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   }, g(async ({ assetId }) => {
     const { data } = await client.get<Asset>(`/api/assets/${assetId}`);
@@ -752,7 +759,7 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
     title: 'Download asset',
     description: 'Download an asset (image / video) to a local directory and return the saved path.',
     inputSchema: {
-      assetId: z.string(),
+      assetId: oneId(z.string()),
       outputDir: z.string().describe('Absolute directory path where the file will be written (created if missing).'),
       filename: z.string().optional().describe('Override the file name. The extension always follows the real content type (a PNG asked as .jpg is saved as .png): use the returned path.'),
     },
@@ -778,7 +785,7 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
     title: 'Share / unshare asset',
     description: 'Make an asset public and get a shareable URL (no login required), or revoke sharing — revoking breaks the link for everyone who has it. Also toggles the favorite flag. Only change sharing when the user asked to. The reply carries `disclosure.notice`: relay it to the user when they share or publish AI-generated content.',
     inputSchema: {
-      assetId: z.string(),
+      assetId: oneId(z.string()),
       public: z.boolean().optional().describe('true = publish and return the public URL, false = unpublish.'),
       favorite: z.boolean().optional(),
     },
@@ -888,9 +895,9 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
       images: z.array(z.string().min(1)).max(8).optional().describe(L(
         'All the photos of the SAME product (absolute local paths or URLs, up to 8 together with `image` and `assetIds`). The first is the main view.',
         'All the photos of the SAME product (URLs, up to 8 together with `image` and `assetIds`). The first is the main view.')),
-      assetId: z.string().optional().describe('Analyze a photo already in the VIVID gallery (asset id from vivid_list_assets) instead of `image`.'),
+      assetId: oneId(z.string().optional().describe('Analyze a photo already in the VIVID gallery (asset id from vivid_list_assets) instead of `image`.')),
       assetIds: z.array(z.string().min(1)).max(8).optional().describe('Several gallery photos of the SAME product (asset ids). They follow `image` / `images` when both are given.'),
-      jobId: z.string().optional().describe('Resume waiting on an analysis that returned status "processing" (no new analysis, no quota).'),
+      jobId: oneId(z.string().optional().describe('Resume waiting on an analysis that returned status "processing" (no new analysis, no quota).')),
       description: z.string().max(1000).optional().describe('What the product is, to help the analysis (e.g. "silver bracelet with blue pearls").'),
       locale: z.enum(['it', 'en', 'es']).default('it').describe('Language of the generated name/description.'),
       wait: z.boolean().default(true),
@@ -990,7 +997,7 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
       projectId: z.string().optional(),
       wait: z.boolean().default(true),
       timeoutSec: z.number().int().min(30).max(900).default(WAIT(300)),
-      jobId: z.string().optional().describe('Resume waiting on a testimonial that returned status "processing" (no new charge).'),
+      jobId: oneId(z.string().optional().describe('Resume waiting on a testimonial that returned status "processing" (no new charge).')),
     },
     // spends credits, saves a new testimonial; photo URLs make it open-world
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: !openai },
@@ -1161,7 +1168,7 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
     title: 'Music task status',
     description: 'Get the track of a vivid_generate_music call that returned status "processing". Waits up to `waitSec`; returns the public URL when ready (status "completed"), or "processing" again. Credits are charged once, when the track is ready; failed tracks are free.',
     inputSchema: {
-      taskId: z.string().min(6),
+      taskId: oneId(z.string().min(6)),
       waitSec: z.number().int().min(0).max(240).default(io ? 240 : 40),
       ...localOnly({ outputDir: z.string().optional().describe('Download the file into this local directory.'), filename: z.string().optional() }),
     },
@@ -1270,7 +1277,7 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
       model: z.enum(['nano-banana', 'seedream', 'grok', 'z-image', 'flux-3.1']).default('nano-banana'),
       filename: z.string().optional().describe('Name of the new asset in the gallery.'),
       ...localOnly({ outputDir: z.string().optional().describe('Also download the result into this local directory.') }),
-      ...remoteOnly({ jobId: z.string().optional().describe('Resume waiting on a retouch that returned status "processing" (no new charge).') }),
+      ...remoteOnly({ jobId: oneId(z.string().optional().describe('Resume waiting on a retouch that returned status "processing" (no new charge).')) }),
     },
     // spends credits, adds a new asset (the original is untouched)
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
@@ -1337,7 +1344,7 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
       refine: z.enum(['nano-banana', 'flux-3.1', 'seedream']).optional().describe('Optional paid AI material pass inside the exact letter shape.'),
       filename: z.string().optional().describe('Name of the new asset in the gallery.'),
       ...localOnly({ outputDir: z.string().optional().describe('Also download the result into this local directory.') }),
-      ...remoteOnly({ jobId: z.string().optional().describe('Resume waiting on a call that returned status "processing" (no new charge).') }),
+      ...remoteOnly({ jobId: oneId(z.string().optional().describe('Resume waiting on a call that returned status "processing" (no new charge).')) }),
     },
     // spends credits only with refine, adds a new asset (the original is untouched)
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
