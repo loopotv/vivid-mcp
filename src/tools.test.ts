@@ -129,6 +129,18 @@ describe('vivid-mcp tools', () => {
     expect(out[0]).toMatchObject({ slug: 'nano-banana-3', creditRates: { '1K': 10 }, creditsPerReferenceImage: 0.5, maxReferenceImages: 14 });
   });
 
+  it('vivid_list_models shows HappyWan Prime input and output rates for reference videos', async () => {
+    routes.set('GET /api/ai/models', () => ({ body: { success: true, data: [
+      { slug: 'happywan-prime', display_name: 'HappyWan Prime', provider: 'kie-ai', type: 'video', credits_per_use: 0, credits_per_second: 14, tier_access: '["starter"]', description: null,
+        capabilities: { durations: [5, 10, 45], supportsVideoReference: true, videoReferenceCount: 10, videoReferenceMaxTotalS: 45,
+          videoRefPricing: { '720p': 14 }, videoRefInputPricing: { '720p': 8.4 } } },
+    ] } }));
+    const client = await connect();
+    const out = JSON.parse(textOf(await client.callTool({ name: 'vivid_list_models', arguments: { type: 'video' } })));
+    expect(out[0].creditsPerSecondWithReferenceVideo).toMatchObject({ outputRates: { '720p': 14 }, inputRates: { '720p': 8.4 } });
+    expect(out[0].referenceVideos).toMatchObject({ max: 10, maxSecondsTotal: 45 });
+  });
+
   it('vivid_list_models explains the inputs and billing of the lip-sync models', async () => {
     routes.set('GET /api/ai/models', () => ({ body: { success: true, data: [
       { slug: 'lipsync-2', display_name: 'Lipsync 2', provider: 'wavespeed', type: 'video', credits_per_use: 0, credits_per_second: 5, tier_access: '["starter"]', description: null,

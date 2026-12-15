@@ -264,7 +264,12 @@ function summariseModel(m: AiModel) {
     if (caps.videoInputCredits) summary.creditsWithSourceVideo = caps.videoInputCredits;
     // Seedance 2.x: with reference videos the rate drops but the uploaded
     // seconds are billed too — (input + output) × rate.
-    if (caps.videoRefPricing) summary.creditsPerSecondWithReferenceVideo = { rates: caps.videoRefPricing, billedOn: 'reference video seconds + output seconds' };
+    // HappyWan Prime: the input seconds have their own (lower) rate.
+    if (caps.videoRefPricing) {
+      summary.creditsPerSecondWithReferenceVideo = caps.videoRefInputPricing
+        ? { outputRates: caps.videoRefPricing, inputRates: caps.videoRefInputPricing, billedOn: 'reference video seconds × inputRates + output seconds × outputRates' }
+        : { rates: caps.videoRefPricing, billedOn: 'reference video seconds + output seconds' };
+    }
     if (caps.supportsVideoReference) {
       summary.referenceVideos = Object.fromEntries(Object.entries({
         max: caps.videoReferenceCount, minSecondsEach: caps.videoReferenceMinS, maxSecondsEach: caps.videoReferenceMaxS,
@@ -563,18 +568,18 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
     description: 'Start a video generation on VIVID. Pick a model with vivid_list_models (type=video) and respect its durations / resolutions / aspect ratios. Reference images, start/end frames and audio must be public URLs' + L(' (use vivid_upload_file for local files)', '') + '.' + (openai ? ' Images showing a recognisable person are refused (feature people as saved testimonials in an image first, then animate that image); reference videos must be videos from the VIVID gallery.' : '') + ' Credits are pre-charged (credits/second × duration). Videos take 1-5 minutes: by default this returns the jobId immediately — poll with vivid_job_status. Note: a model\'s start/end frame and reference images can be mutually exclusive (e.g. Seedance 2.5): the backend resolves it and returns a warning. Reference videos (referenceVideoUrls) work on models whose vivid_list_models entry has `referenceVideos`: Seedance 2.0/2.5 bill the uploaded seconds too, Gemini Omni takes one source clip. LIP-SYNC — pick by what you start from: to fix the mouth of an EXISTING video (dubbing, a new line, a MiniMax H3 shot whose lips are off) use "lipsync-2" with referenceVideoUrls=[the video] + audioFileUrls=[the voice]: it keeps the video identical and only re-syncs the mouth, never regenerate the shot for this. For a talking or singing video from an IMAGE of a person use "omnihuman-2" (high quality, gestures and camera moves) with startFrameUrl + audioFileUrls (MP3/WAV, 4–300 s). Both bill per second of audio / source video and ignore duration; without an audio track, make the voice first with vivid_generate_voice.',
     inputSchema: {
       prompt: z.string().min(3).describe('Shot description. Describe subject, action, camera, lighting; keep camera and subject movement in separate sentences.'),
-      model: z.string().describe('Video model slug, e.g. "seedance-2.5", "kling-o3", "minimax-h3".'),
+      model: z.string().describe('Video model slug, e.g. "seedance-2.5", "kling-o3", "minimax-h3", "happywan" (up to 45 s in one take, native audio; "happywan-prime" is the faster edition).'),
       duration: z.number().int().min(1).max(60).optional().describe('Seconds — must be one of the model\'s supported durations. Required for normal models; ignored by audio-driven ones (omnihuman-2, lipsync-2, infinitalk, pruna-avatar), whose length comes from the audio or the source video.'),
       aspectRatio: z.string().default('16:9'),
       resolution: z.string().optional().describe('e.g. "480p" | "720p" | "1080p" when the model supports it. Defaults to the model default (usually 720p).'),
       generateAudio: z.boolean().optional().describe('Native audio (dialogue / SFX) when the model supports it.'),
       startFrameUrl: z.string().url().optional().describe('Image-to-video first frame. Gallery images (download URLs from VIVID) work as they are.'),
-      endFrameUrl: z.string().url().optional().describe('Last frame (needs startFrameUrl on most models).'),
+      endFrameUrl: z.string().url().optional().describe('Last frame (needs startFrameUrl on most models; HappyWan accepts it alone).'),
       referenceImageUrls: z.array(z.string().url()).optional().describe('Subject / product reference images (models with "reference" support).'),
       audioFileUrls: z.array(z.string().url()).optional().describe(openai
         ? 'Audio made by VIVID only — the URLs returned by vivid_generate_voice or vivid_generate_music: voice for talking-head models, or reference audio where supported. Uploaded or third-party recordings are refused, so no real person\'s voice can be put in a video.'
         : 'Audio files: voice for talking-head models, or reference audio where supported.'),
-      referenceVideoUrls: z.array(z.string().url()).max(3).optional().describe((openai ? 'Download URLs of videos in the VIVID gallery (vivid_list_assets type=video) — other videos are refused. ' : '') + 'Reference videos (MP4/MOV) to copy motion, rhythm or framing from. Seedance 2.0: max 3, 15 s in all. Seedance 2.5: max 3, 2–30 s each, 30 s in all, 480p or 720p only (never with start/end frame). Gemini Omni: 1 clip, first 10 s. Billed seconds: see vivid_list_models.'),
+      referenceVideoUrls: z.array(z.string().url()).max(10).optional().describe((openai ? 'Download URLs of videos in the VIVID gallery (vivid_list_assets type=video) — other videos are refused. ' : '') + 'Reference videos (MP4/MOV) to copy motion, rhythm or framing from. Seedance 2.0: max 3, 15 s in all. Seedance 2.5: max 3, 2–30 s each, 30 s in all, 480p or 720p only (never with start/end frame). Gemini Omni: 1 clip, first 10 s. HappyWan / HappyWan Prime: max 10, 2–45 s each, 45 s in all (never with start/end frame); refer to them in the prompt as Video1, Video2… (images Image1…, audio Audio1…). Billed seconds: see vivid_list_models.'),
       mode: z.string().optional().describe('Model mode when applicable (e.g. "std" | "pro" for Kling O3).'),
       draft: z.boolean().optional().describe('Seedance 2.5 only (models whose vivid_list_models entry has `draft`): a cheap 480p preview at the 480p rate (resolution is forced). If the shot is right, vivid_finalize_video_draft renders the SAME shot at native 1080p (not upscaled) within 7 days. Use it to try several takes before paying for 1080p.'),
       projectId: z.string().optional(),
