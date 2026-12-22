@@ -28,6 +28,13 @@ For sound effects, or when the user wants an existing loop instead of a new trac
 - With vocals: `instrumental:false` and optional `lyrics` with `[Verse]` / `[Chorus]` tags.
 - Tracks are unique to the request.
 
+## Excerpts for talking heads (omnihuman-2, lipsync-2)
+
+`vivid_trim_audio {source, start, end}` — free, cuts on the VIVID server, returns a WAV `url` for `audioFileUrls`.
+- Talking-head models only take audio made by VIVID (no real person's voice to providers without a data processing agreement). An excerpt cut here from a `vivid_generate_music` / `vivid_generate_voice` url keeps that provenance (`voiceOrigin: "synthetic"`).
+- **Never** cut the excerpt yourself with ffmpeg, afconvert or a script: the new file has no provenance, counts as a real voice and is refused (422). Separated vocal stems made outside VIVID are refused for the same reason.
+- Max 120 s per excerpt, ending within the first 240 s of the file. Source urls in `tmp/` last 7 days: cut before they expire, or save the track to the library first.
+
 ## Transcription and subtitles
 
 `vivid_transcribe {source, language, format?, granularity?, outputPath?}` — free, Deepgram Nova-3, `it` / `en` / `es`, max 100 MB, asset id / URL / local file.

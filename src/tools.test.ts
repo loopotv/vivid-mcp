@@ -64,7 +64,7 @@ describe('vivid-mcp tools', () => {
     expect(tools.map((t) => t.name).sort()).toEqual([
       'vivid_analyze_audio', 'vivid_analyze_product', 'vivid_apply_logo', 'vivid_buy_credits', 'vivid_chat', 'vivid_compare_product', 'vivid_create_editor_project', 'vivid_create_product_sheet', 'vivid_create_testimonial', 'vivid_download_asset', 'vivid_edit_timeline', 'vivid_finalize_video_draft', 'vivid_generate_image', 'vivid_generate_music', 'vivid_generate_video', 'vivid_generate_voice', 'vivid_get_asset', 'vivid_get_editor_project', 'vivid_job_status',
       'vivid_list_assets', 'vivid_list_editor_projects', 'vivid_list_jobs', 'vivid_list_models', 'vivid_list_music_providers', 'vivid_list_projects', 'vivid_list_references', 'vivid_list_voices',
-      'vivid_music_status', 'vivid_product_sheet', 'vivid_record_ui', 'vivid_render_project', 'vivid_render_status', 'vivid_retouch', 'vivid_search_sounds', 'vivid_share_asset', 'vivid_transcribe', 'vivid_upload_file', 'vivid_upload_link', 'vivid_upscale_image', 'vivid_upscale_video', 'vivid_usage', 'vivid_whoami',
+      'vivid_music_status', 'vivid_product_sheet', 'vivid_record_ui', 'vivid_render_project', 'vivid_render_status', 'vivid_retouch', 'vivid_search_sounds', 'vivid_share_asset', 'vivid_transcribe', 'vivid_trim_audio', 'vivid_upload_file', 'vivid_upload_link', 'vivid_upscale_image', 'vivid_upscale_video', 'vivid_usage', 'vivid_whoami',
     ]);
   });
 
@@ -923,6 +923,25 @@ describe('audio analysis (server-side beats + peaks)', () => {
     expect(out.strongPeaks).toEqual([0, 700, 3100, 5400, 7900]);
     const call = calls.find((c) => c.path === '/api/ai/audio-analysis');
     expect(call?.body).toMatchObject({ assetId: M, mode: 'both', minGapMs: 400 });
+  });
+
+  it('vivid_trim_audio cuts on the server and says whether talking heads will accept it', async () => {
+    const music = 'https://api.test/api/temp/tmp/music/1_a.mp3';
+    routes.set('POST /api/ai/audio-trim', (init) => {
+      const b = JSON.parse(String(init.body)) as { url?: string };
+      const synthetic = b.url === music;
+      return { body: { success: true, data: { url: `https://api.test/api/temp/tmp/${synthetic ? 'music' : 'audio'}/trim_1_x.wav`, durationSeconds: 8.4, sampleRate: 48000, channels: 2, voiceOrigin: synthetic ? 'synthetic' : 'real' } } };
+    });
+    const client = await connect();
+    const out = JSON.parse(textOf(await client.callTool({ name: 'vivid_trim_audio', arguments: { source: music, start: 1.8, end: 10.2 } })));
+    expect(out).toMatchObject({ voiceOrigin: 'synthetic', durationSeconds: 8.4 });
+    expect(out.hint).toMatch(/audioFileUrls/);
+    expect(calls.find((c) => c.path === '/api/ai/audio-trim')?.body).toEqual({ url: music, start: 1.8, end: 10.2 });
+    const asset = JSON.parse(textOf(await client.callTool({ name: 'vivid_trim_audio', arguments: { source: M, start: 0, end: 5 } })));
+    expect(asset.hint).toMatch(/refuse/);
+    expect(calls.filter((c) => c.path === '/api/ai/audio-trim')[1]?.body).toEqual({ assetId: M, start: 0, end: 5 });
+    const bad = await client.callTool({ name: 'vivid_trim_audio', arguments: { source: M, start: 0, end: 130 } });
+    expect(bad.isError).toBe(true);
   });
 
   it('CUT_TO_BEAT fetches the analysis on the server and cuts on beats or peaks headless', async () => {

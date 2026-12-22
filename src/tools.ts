@@ -565,7 +565,7 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
 
   server.registerTool('vivid_generate_video', {
     title: 'Generate video',
-    description: 'Start a video generation on VIVID. Pick a model with vivid_list_models (type=video) and respect its durations / resolutions / aspect ratios. Reference images, start/end frames and audio must be public URLs' + L(' (use vivid_upload_file for local files)', '') + '.' + (openai ? ' Images showing a recognisable person are refused (feature people as saved testimonials in an image first, then animate that image); reference videos must be videos from the VIVID gallery.' : '') + ' Credits are pre-charged (credits/second × duration). Videos take 1-5 minutes: by default this returns the jobId immediately — poll with vivid_job_status. Note: a model\'s start/end frame and reference images can be mutually exclusive (e.g. Seedance 2.5): the backend resolves it and returns a warning. Reference videos (referenceVideoUrls) work on models whose vivid_list_models entry has `referenceVideos`: Seedance 2.0/2.5 bill the uploaded seconds too, Gemini Omni takes one source clip. LIP-SYNC — pick by what you start from: to fix the mouth of an EXISTING video (dubbing, a new line, a MiniMax H3 shot whose lips are off) use "lipsync-2" with referenceVideoUrls=[the video] + audioFileUrls=[the voice]: it keeps the video identical and only re-syncs the mouth, never regenerate the shot for this. For a talking or singing video from an IMAGE of a person use "omnihuman-2" (high quality, gestures and camera moves) with startFrameUrl + audioFileUrls (MP3/WAV, 4–300 s). Both bill per second of audio / source video and ignore duration; without an audio track, make the voice first with vivid_generate_voice.',
+    description: 'Start a video generation on VIVID. Pick a model with vivid_list_models (type=video) and respect its durations / resolutions / aspect ratios. Reference images, start/end frames and audio must be public URLs' + L(' (use vivid_upload_file for local files)', '') + '.' + (openai ? ' Images showing a recognisable person are refused (feature people as saved testimonials in an image first, then animate that image); reference videos must be videos from the VIVID gallery.' : '') + ' Credits are pre-charged (credits/second × duration). Videos take 1-5 minutes: by default this returns the jobId immediately — poll with vivid_job_status. Note: a model\'s start/end frame and reference images can be mutually exclusive (e.g. Seedance 2.5): the backend resolves it and returns a warning. Reference videos (referenceVideoUrls) work on models whose vivid_list_models entry has `referenceVideos`: Seedance 2.0/2.5 bill the uploaded seconds too, Gemini Omni takes one source clip. LIP-SYNC — pick by what you start from: to fix the mouth of an EXISTING video (dubbing, a new line, a MiniMax H3 shot whose lips are off) use "lipsync-2" with referenceVideoUrls=[the video] + audioFileUrls=[the voice]: it keeps the video identical and only re-syncs the mouth, never regenerate the shot for this. For a talking or singing video from an IMAGE of a person use "omnihuman-2" (high quality, gestures and camera moves) with startFrameUrl + audioFileUrls (MP3/WAV, 4–300 s). Both bill per second of audio / source video and ignore duration; without an audio track, make the voice first with vivid_generate_voice. Talking-head models only take audio made by VIVID: for part of a track use vivid_trim_audio, never a cut made with ffmpeg / afconvert (no provenance = a real voice, refused).',
     inputSchema: {
       prompt: z.string().min(3).describe('Shot description. Describe subject, action, camera, lighting; keep camera and subject movement in separate sentences.'),
       model: z.string().describe('Video model slug, e.g. "seedance-2.5", "kling-o3", "minimax-h3", "happywan" (up to 45 s in one take, native audio; "happywan-prime" is the faster edition).'),
@@ -577,7 +577,7 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
       endFrameUrl: z.string().url().optional().describe('Last frame (needs startFrameUrl on most models; HappyWan accepts it alone).'),
       referenceImageUrls: z.array(z.string().url()).optional().describe('Subject / product reference images (models with "reference" support).'),
       audioFileUrls: z.array(z.string().url()).optional().describe(openai
-        ? 'Audio made by VIVID only — the URLs returned by vivid_generate_voice or vivid_generate_music: voice for talking-head models, or reference audio where supported. Uploaded or third-party recordings are refused, so no real person\'s voice can be put in a video.'
+        ? 'Audio made by VIVID only — the URLs returned by vivid_generate_voice, vivid_generate_music or vivid_trim_audio: voice for talking-head models, or reference audio where supported. Uploaded or third-party recordings are refused, so no real person\'s voice can be put in a video.'
         : 'Audio files: voice for talking-head models, or reference audio where supported.'),
       referenceVideoUrls: z.array(z.string().url()).max(10).optional().describe((openai ? 'Download URLs of videos in the VIVID gallery (vivid_list_assets type=video) — other videos are refused. ' : '') + 'Reference videos (MP4/MOV) to copy motion, rhythm or framing from. Seedance 2.0: max 3, 15 s in all. Seedance 2.5: max 3, 2–30 s each, 30 s in all, 480p or 720p only (never with start/end frame). Gemini Omni: 1 clip, first 10 s. HappyWan / HappyWan Prime: max 10, 2–45 s each, 45 s in all (never with start/end frame); refer to them in the prompt as Video1, Video2… (images Image1…, audio Audio1…). Billed seconds: see vivid_list_models.'),
       mode: z.string().optional().describe('Model mode when applicable (e.g. "std" | "pro" for Kling O3).'),
@@ -590,7 +590,7 @@ export function registerTools(server: McpServer, client: VividClient, io?: Local
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   }, g(async (a) => {
     if (openai && a.audioFileUrls?.some((u) => !isVividGeneratedAudio(client, u))) {
-      return fail('audioFileUrls only takes audio made by VIVID (the url returned by vivid_generate_voice or vivid_generate_music). Recordings from elsewhere cannot be used: generate the voice-over with vivid_generate_voice first.');
+      return fail('audioFileUrls only takes audio made by VIVID (the url returned by vivid_generate_voice, vivid_generate_music or vivid_trim_audio). Recordings from elsewhere cannot be used: generate the voice-over with vivid_generate_voice first.');
     }
     if (openai && a.referenceVideoUrls?.some((u) => !/\/api\/assets\/[^/]+\/download$/.test(new URL(u).pathname) || !isVividMedia(client, u))) {
       return fail('referenceVideoUrls only takes videos from the VIVID gallery (the downloadUrl of a video in vivid_list_assets). Other videos cannot be used.');
@@ -1676,6 +1676,33 @@ Speed: UPDATE_CLIP.playbackRate is constant per clip; SET_SPEED_RAMP {clipId, pr
     const peaks = data.peaks as Array<{ ms: number; strength: number }> | undefined;
     return json({ ...data, strongPeaks: peaks?.filter((p) => p.strength >= 0.6).map((p) => p.ms),
       hint: 'beats/peaks are ms from the start of the FILE; on the timeline add the audio clip startMs and subtract its sourceOffsetMs.' });
+  }));
+
+  server.registerTool('vivid_trim_audio', {
+    title: 'Cut an excerpt of an audio file',
+    description: 'Cut [start, end) seconds out of a music or voice file on the VIVID server (free) and get a WAV url to pass as audioFileUrls to vivid_generate_video. ALWAYS use this instead of cutting audio yourself (ffmpeg, afconvert, the editor) when the excerpt goes to a talking-head model (omnihuman-2, lipsync-2, infinitalk, pruna-avatar): those models only take audio made by VIVID, and a file cut outside VIVID has no provenance, so it counts as a real person\'s voice and is refused. Cut here, an excerpt of a vivid_generate_music track or a catalogue voice keeps its provenance (voiceOrigin "synthetic"); an excerpt of an upload or a recording stays "real". Source: the url returned by vivid_generate_music / vivid_generate_voice, a VIVID audio asset id' + L(', or a local MP3/WAV (uploaded first: it will be "real")', '') + '. MP3 or WAV, max 120 s per excerpt, ending within the first 240 s. The url lasts 7 days.',
+    inputSchema: {
+      source: z.string().min(1).describe(L('VIVID audio url (vivid_generate_music / vivid_generate_voice), audio asset id (32 hex), or local MP3/WAV path.', 'VIVID audio url (vivid_generate_music / vivid_generate_voice) or audio asset id (32 hex).')),
+      start: z.number().min(0).max(240).describe('Start of the excerpt, seconds from the start of the file.'),
+      end: z.number().min(0).max(240).describe('End of the excerpt, seconds from the start of the file (max 120 s after start).'),
+    },
+    // writes a new temp file; same input, same excerpt
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }, g(async (a) => {
+    if (a.end <= a.start) return fail('end must be after start.');
+    if (a.end - a.start > 120) return fail('At most 120 s per excerpt.');
+    const body: Record<string, unknown> = { start: a.start, end: a.end };
+    if (/^[a-f0-9]{32}$/i.test(a.source)) body.assetId = a.source;
+    else if (/^https?:\/\//i.test(a.source)) body.url = a.source;
+    else if (io) body.url = (await client.tempUpload(a.source)).url;
+    else return fail('source must be a VIVID audio url or an audio asset id.');
+    const { data } = await client.post<{ url: string; durationSeconds: number; sampleRate: number; channels: number; voiceOrigin: 'synthetic' | 'real' }>('/api/ai/audio-trim', body);
+    return json({
+      ...data,
+      hint: data.voiceOrigin === 'synthetic'
+        ? 'VIVID audio: pass url in audioFileUrls (omnihuman-2 / lipsync-2 accept it).'
+        : 'Not VIVID audio (an upload or a recording): talking-head models will refuse it as a real voice. Cut a vivid_generate_music / vivid_generate_voice track instead.',
+    });
   }));
 
   async function addMedia(editor: { store: { getState: () => { addAsset: (a: import('vivid-editor-core').AssetClip) => void; assetLibrary: Array<{ id: string }> } } }, media: MediaImport[] | undefined) {
